@@ -1,0 +1,6 @@
+{
+  "name": "LK University OS",
+  "description": "Système complet de gestion universitaire personnelle multiplateforme (Web Windows & Android APK) : parcours académique, notes, crédits, séances de cours, révisions intelligentes, documents et mode hors ligne.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

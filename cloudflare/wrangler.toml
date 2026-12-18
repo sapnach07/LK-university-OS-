@@ -1,0 +1,25 @@
+# Configuration modèle Cloudflare Workers / D1 / R2 / KV pour LK University OS
+# Aucune ressource n'est créée automatiquement : renseignez vos propres IDs avant tout déploiement manuel.
+
+name = "lk-university-os-sync"
+main = "worker.ts"
+compatibility_date = "2026-01-15"
+
+# Stockage structuré D1 (à décommenter après `npx wrangler d1 create lk-university-db`)
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "lk-university-db"
+# database_id = "REMPLACER_PAR_VOTRE_D1_ID"
+
+# Stockage de fichiers R2 (à décommenter après `npx wrangler r2 bucket create lk-university-files`)
+# [[r2_buckets]]
+# binding = "FILES_BUCKET"
+# bucket_name = "lk-university-files"
+
+# Cache / verrous de session KV (à décommenter après `npx wrangler kv namespace create LK_META_KV`)
+# [[kv_namespaces]]
+# binding = "META_KV"
+# id = "REMPLACER_PAR_VOTRE_KV_ID"
+
+# Définissez votre secret de synchronisation avec :
+# npx wrangler secret put SYNC_BEARER_TOKEN
