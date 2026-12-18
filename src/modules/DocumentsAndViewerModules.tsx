@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
-import { Download, Eye, FolderPlus, Share2, Star, Trash2, Upload } from 'lucide-react';
+import { Download, Eye, FileText, Folder, FolderPlus, Share2, Star, Trash2, Upload } from 'lucide-react';
 import { shareContentNatively } from '../services/native/capacitorBridge';
 import { useUniversity } from '../state/UniversityContext';
 import {
   EmptyState,
+  lkInputClass,
+  lkSelectClass,
+  lkTextareaClass,
   Panel,
   PrimaryButton,
   SecondaryButton,
@@ -23,6 +26,7 @@ export function DocumentsView() {
 
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [newFolderName, setNewFolderName] = useState('');
+  const [showNoteComposer, setShowNoteComposer] = useState(false);
   const [noteTitle, setNoteTitle] = useState('');
   const [noteContent, setNoteContent] = useState('');
   const [noteSubjectId, setNoteSubjectId] = useState(db.subjects[0]?.id || '');
@@ -52,6 +56,7 @@ export function DocumentsView() {
     });
     setNoteTitle('');
     setNoteContent('');
+    setShowNoteComposer(false);
     notifyFeedback('success', 'Document texte ajouté à la bibliothèque.');
   };
 
@@ -100,41 +105,91 @@ export function DocumentsView() {
   );
 
   return (
-    <div>
+    <div className="space-y-6">
       <SectionHeader
+        kicker="Ressources"
         title="Bibliothèque documentaire"
         subtitle="Classez vos fiches, PDF, photos de tableau et notes audio par dossiers et matières."
         action={
-          <label className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white rounded-lg cursor-pointer" style={{ backgroundColor: 'var(--lk-accent)' }}>
-            <Upload className="w-4 h-4" />
-            <span>Importer un fichier</span>
-            <input
-              type="file"
-              multiple
-              accept="application/pdf,image/*,audio/*,.txt,.md,.json,.csv"
-              onChange={handleFileUpload}
-              className="hidden"
-            />
-          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <SecondaryButton onClick={() => setShowNoteComposer((v) => !v)}>
+              {showNoteComposer ? 'Fermer la fiche' : 'Nouvelle fiche'}
+            </SecondaryButton>
+            <label className="lk-btn-primary inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-2xl cursor-pointer whitespace-nowrap shrink-0">
+              <Upload className="w-4 h-4" />
+              <span>Importer un fichier</span>
+              <input
+                type="file"
+                multiple
+                accept="application/pdf,image/*,audio/*,.txt,.md,.json,.csv"
+                onChange={handleFileUpload}
+                className="hidden"
+              />
+            </label>
+          </div>
         }
       />
 
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-        <Panel className="space-y-4">
+      {showNoteComposer && (
+        <Panel variant="elevated" className="lk-panel-enter">
+          <h2 className="text-base font-semibold mb-4">Nouvelle fiche Markdown</h2>
+          <form onSubmit={handleCreateTextDoc} className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <input
+                value={noteTitle}
+                onChange={(e) => setNoteTitle(e.target.value)}
+                placeholder="Nom du document"
+                className={`sm:col-span-2 ${lkInputClass}`}
+              />
+              <select
+                value={noteSubjectId}
+                onChange={(e) => setNoteSubjectId(e.target.value)}
+                className={lkSelectClass}
+              >
+                <option value="">Sans matière</option>
+                {db.subjects.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.code} · {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <textarea
+              rows={5}
+              value={noteContent}
+              onChange={(e) => setNoteContent(e.target.value)}
+              placeholder="Contenu texte / Markdown..."
+              className={`w-full ${lkTextareaClass}`}
+            />
+            <div className="flex justify-end gap-2">
+              <SecondaryButton onClick={() => setShowNoteComposer(false)}>Annuler</SecondaryButton>
+              <PrimaryButton type="submit">Enregistrer la fiche</PrimaryButton>
+            </div>
+          </form>
+        </Panel>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Finder-style translucent folder rail */}
+        <aside className="lg:col-span-3 lk-glass rounded-3xl p-3.5 space-y-4">
           <div>
-            <h2 className="text-sm font-semibold text-slate-500 mb-2">Dossiers</h2>
+            <div className="px-2.5 py-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+              Dossiers
+            </div>
             <ul className="space-y-1">
               <li>
                 <button
                   type="button"
                   onClick={() => setSelectedFolderId(null)}
-                  className={`w-full text-left px-3 py-2 rounded-lg text-sm cursor-pointer ${
-                    selectedFolderId === null
-                      ? 'bg-slate-100 dark:bg-slate-800 font-semibold'
-                      : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                  className={`w-full text-left px-3 py-2 rounded-2xl text-sm flex items-center justify-between gap-2 cursor-pointer transition-all ${
+                    selectedFolderId === null ? 'lk-nav-active' : 'lk-glass-hover'
                   }`}
                 >
-                  Tous les documents ({db.documents.length})
+                  <span className="flex items-center gap-2 truncate">
+                    <Folder className="w-4 h-4 shrink-0 opacity-75" />
+                    <span className="truncate">Tous les fichiers</span>
+                  </span>
+                  <span className="text-xs font-mono-nums opacity-60">{db.documents.length}</span>
                 </button>
               </li>
               {db.folders.map((fol) => {
@@ -144,14 +199,15 @@ export function DocumentsView() {
                     <button
                       type="button"
                       onClick={() => setSelectedFolderId(fol.id)}
-                      className={`w-full text-left px-3 py-2 rounded-lg text-sm cursor-pointer flex items-center justify-between ${
-                        selectedFolderId === fol.id
-                          ? 'bg-slate-100 dark:bg-slate-800 font-semibold'
-                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                      className={`w-full text-left px-3 py-2 rounded-2xl text-sm flex items-center justify-between gap-2 cursor-pointer transition-all ${
+                        selectedFolderId === fol.id ? 'lk-nav-active' : 'lk-glass-hover'
                       }`}
                     >
-                      <span className="truncate">{fol.name}</span>
-                      <span className="text-xs font-mono-nums text-slate-400">{count}</span>
+                      <span className="flex items-center gap-2 truncate">
+                        <Folder className="w-4 h-4 shrink-0 opacity-75" />
+                        <span className="truncate">{fol.name}</span>
+                      </span>
+                      <span className="text-xs font-mono-nums opacity-60">{count}</span>
                     </button>
                   </li>
                 );
@@ -159,57 +215,28 @@ export function DocumentsView() {
             </ul>
           </div>
 
-          <form onSubmit={handleCreateFolder} className="space-y-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+          <form onSubmit={handleCreateFolder} className="space-y-2 pt-3 lk-hairline-t">
             <input
               value={newFolderName}
               onChange={(e) => setNewFolderName(e.target.value)}
               placeholder="Nouveau dossier"
-              className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+              className={`w-full ${lkInputClass} py-2 text-xs`}
             />
-            <SecondaryButton type="submit" className="w-full text-xs">
+            <SecondaryButton type="submit" className="w-full text-xs py-2">
               <FolderPlus className="w-3.5 h-3.5" />
               <span>Créer le dossier</span>
             </SecondaryButton>
           </form>
+        </aside>
 
-          <form onSubmit={handleCreateTextDoc} className="space-y-2 pt-3 border-t border-slate-200 dark:border-slate-800">
-            <h3 className="text-xs font-semibold text-slate-500">Nouvelle fiche Markdown</h3>
-            <select
-              value={noteSubjectId}
-              onChange={(e) => setNoteSubjectId(e.target.value)}
-              className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-            >
-              <option value="">Sans matière</option>
-              {db.subjects.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.code} · {s.name}
-                </option>
-              ))}
-            </select>
-            <input
-              value={noteTitle}
-              onChange={(e) => setNoteTitle(e.target.value)}
-              placeholder="Nom du document"
-              className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-            />
-            <textarea
-              rows={3}
-              value={noteContent}
-              onChange={(e) => setNoteContent(e.target.value)}
-              placeholder="Contenu texte / Markdown..."
-              className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-            />
-            <PrimaryButton type="submit" className="w-full text-xs">
-              Enregistrer la fiche
-            </PrimaryButton>
-          </form>
-        </Panel>
-
-        <div className="lg:col-span-3">
+        {/* Document grid */}
+        <div className="lg:col-span-9">
           {visibleDocs.length === 0 ? (
             <EmptyState
               title="Dossier vide"
-              description="Importez un fichier PDF, une image, un enregistrement ou créez une fiche."
+              description="Importez un fichier PDF, une image, un enregistrement audio ou créez une fiche Markdown."
+              actionLabel={showNoteComposer ? undefined : 'Créer une fiche'}
+              onAction={showNoteComposer ? undefined : () => setShowNoteComposer(true)}
             />
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -219,30 +246,39 @@ export function DocumentsView() {
                   (f) => f.entityType === 'document' && f.entityId === doc.id
                 );
                 return (
-                  <Panel key={doc.id} className="flex flex-col justify-between gap-3">
-                    <div>
-                      <div className="flex items-start justify-between gap-2">
+                  <Panel key={doc.id} className="flex flex-col justify-between gap-4">
+                    <div className="flex items-start gap-3">
+                      <div
+                        className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0"
+                        style={{
+                          backgroundColor: 'var(--lk-accent-soft)',
+                          color: 'var(--lk-accent-text)',
+                        }}
+                      >
+                        <FileText className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
                         <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 break-all">
                           {doc.name}
                         </h3>
-                        <button
-                          type="button"
-                          aria-label={`Favori ${doc.name}`}
-                          onClick={() => toggleFavorite('document', doc.id, doc.name)}
-                          className="p-1 text-slate-400 hover:text-amber-500 cursor-pointer shrink-0"
-                        >
-                          <Star className={`w-4 h-4 ${isFav ? 'fill-amber-500 text-amber-500' : ''}`} />
-                        </button>
+                        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                          {doc.mimeType} · {Math.max(1, Math.round(doc.size / 1024))} Ko
+                          {sub ? ` · ${sub.code}` : ''}
+                        </p>
                       </div>
-                      <p className="mt-1 text-xs text-slate-500">
-                        {doc.mimeType} · {Math.max(1, Math.round(doc.size / 1024))} Ko
-                        {sub ? ` · ${sub.code}` : ''}
-                      </p>
+                      <button
+                        type="button"
+                        aria-label={`Favori ${doc.name}`}
+                        onClick={() => toggleFavorite('document', doc.id, doc.name)}
+                        className="p-1.5 rounded-xl text-slate-400 hover:text-amber-500 lk-glass-hover cursor-pointer shrink-0"
+                      >
+                        <Star className={`w-4 h-4 ${isFav ? 'fill-amber-500 text-amber-500' : ''}`} />
+                      </button>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+                    <div className="flex items-center justify-between gap-2 pt-3 lk-hairline-t">
                       <SecondaryButton
-                        className="text-xs py-1.5 px-2.5"
+                        className="text-xs py-1.5 px-3"
                         onClick={() => openDocumentInViewer(doc.id)}
                       >
                         <Eye className="w-3.5 h-3.5" />
@@ -267,7 +303,7 @@ export function DocumentsView() {
                                 : 'Partage indisponible.'
                             );
                           }}
-                          className="p-1.5 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                          className="p-1.5 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-white lk-glass-hover cursor-pointer"
                         >
                           <Share2 className="w-4 h-4" />
                         </button>
@@ -275,7 +311,7 @@ export function DocumentsView() {
                           type="button"
                           aria-label={`Supprimer ${doc.name}`}
                           onClick={() => deleteWithTrash('document', doc.id, doc.name)}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                          className="p-1.5 rounded-xl text-slate-400 hover:text-rose-600 lk-glass-hover cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -312,9 +348,10 @@ export function ViewerView() {
   };
 
   return (
-    <div>
+    <div className="space-y-6">
       <SectionHeader
-        title="Visionneuse de documents"
+        kicker="Lecture"
+        title="Visionneuse"
         subtitle="Consultez vos fiches texte/Markdown, images, PDF et enregistrements audio hors ligne."
         action={
           <div className="flex items-center gap-2">
@@ -334,46 +371,44 @@ export function ViewerView() {
       {db.documents.length === 0 ? (
         <EmptyState
           title="Aucun document à afficher"
-          description="Importez ou créez un document dans la bibliothèque."
+          description="Importez ou créez un document dans la bibliothèque pour le lire ici."
           actionLabel="Aller à la bibliothèque"
           onAction={() => setActiveModule('documents')}
         />
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-          <Panel className="space-y-1">
-            <h2 className="text-xs font-semibold text-slate-500 mb-2">
-              Documents disponibles ({db.documents.length})
-            </h2>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <aside className="lg:col-span-3 lk-glass rounded-3xl p-3 space-y-1">
+            <div className="px-2.5 py-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+              Fichiers ({db.documents.length})
+            </div>
             {db.documents.map((d) => (
               <button
                 key={d.id}
                 type="button"
                 onClick={() => openDocumentInViewer(d.id)}
-                className={`w-full text-left px-3 py-2 rounded-lg text-xs cursor-pointer truncate ${
-                  doc?.id === d.id
-                    ? 'bg-slate-100 dark:bg-slate-800 font-semibold'
-                    : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                className={`w-full text-left px-3 py-2 rounded-2xl text-xs cursor-pointer truncate transition-all ${
+                  doc?.id === d.id ? 'lk-nav-active font-semibold' : 'lk-glass-hover'
                 }`}
               >
                 {d.name}
               </button>
             ))}
-          </Panel>
+          </aside>
 
-          <Panel className="lg:col-span-3">
+          <Panel variant="elevated" className="lg:col-span-9">
             {doc && (
               <div>
-                <div className="pb-3 mb-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-base font-semibold">{doc.name}</h2>
-                    <p className="text-xs text-slate-500">
-                      {doc.mimeType} · {Math.max(1, Math.round(doc.size / 1024))} Ko
-                    </p>
-                  </div>
+                <div className="pb-4 mb-5 lk-hairline-b">
+                  <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50 break-all">
+                    {doc.name}
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    {doc.mimeType} · {Math.max(1, Math.round(doc.size / 1024))} Ko
+                  </p>
                 </div>
 
                 {doc.textContent !== undefined ? (
-                  <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-slate-800 dark:text-slate-200 bg-slate-50 dark:bg-slate-950 p-4 rounded-lg border border-slate-200 dark:border-slate-800 overflow-x-auto">
+                  <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-slate-800 dark:text-slate-200 max-w-3xl overflow-x-auto">
                     {doc.textContent}
                   </pre>
                 ) : doc.mimeType.startsWith('image/') && doc.dataUrl ? (
@@ -381,20 +416,20 @@ export function ViewerView() {
                     src={doc.dataUrl}
                     alt={doc.name}
                     referrerPolicy="no-referrer"
-                    className="max-h-[650px] w-auto mx-auto rounded-lg border border-slate-200 dark:border-slate-800"
+                    className="max-h-[650px] w-auto mx-auto rounded-2xl"
                   />
                 ) : doc.mimeType.startsWith('audio/') && doc.dataUrl ? (
-                  <div className="p-6 bg-slate-50 dark:bg-slate-950 rounded-lg border border-slate-200 dark:border-slate-800">
+                  <div className="p-6 lk-glass-subtle rounded-2xl">
                     <audio controls src={doc.dataUrl} className="w-full" />
                   </div>
                 ) : doc.mimeType === 'application/pdf' && doc.dataUrl ? (
                   <iframe
                     title={doc.name}
                     src={doc.dataUrl}
-                    className="w-full h-[640px] rounded-lg border border-slate-200 dark:border-slate-800"
+                    className="w-full h-[640px] rounded-2xl"
                   />
                 ) : (
-                  <div className="p-6 text-center text-sm text-slate-500">
+                  <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
                     Aperçu direct non pris en charge pour ce format ({doc.mimeType}). Utilisez « Télécharger ».
                   </div>
                 )}

@@ -51,70 +51,112 @@ function ActiveModuleRouter() {
 
   if (!loaded) {
     return (
-      <div className="py-16 text-center text-sm text-slate-500">
-        Chargement de LK University OS depuis le stockage local...
+      <div className="min-h-[60vh] flex flex-col items-center justify-center text-center">
+        <div
+          className="w-10 h-10 rounded-2xl mb-4 flex items-center justify-center text-white text-xs font-bold animate-pulse"
+          style={{ background: 'linear-gradient(145deg, var(--lk-accent), var(--lk-accent-hover))' }}
+        >
+          LK
+        </div>
+        <p className="text-sm text-slate-600 dark:text-slate-400">
+          Chargement de LK University OS…
+        </p>
       </div>
     );
   }
 
+  let view: React.ReactNode;
   switch (activeModule) {
     case 'dashboard':
-      return <DashboardModule />;
+      view = <DashboardModule />;
+      break;
     case 'years':
-      return <YearsView />;
+      view = <YearsView />;
+      break;
     case 'institutions':
-      return <InstitutionsView />;
+      view = <InstitutionsView />;
+      break;
     case 'structure':
-      return <StructureView />;
+      view = <StructureView />;
+      break;
     case 'subjects':
-      return <SubjectsView />;
+      view = <SubjectsView />;
+      break;
     case 'professors':
-      return <ProfessorsView />;
+      view = <ProfessorsView />;
+      break;
     case 'sessions':
-      return <CourseSessionsModule />;
+      view = <CourseSessionsModule />;
+      break;
     case 'schedule':
-      return <ScheduleView />;
+      view = <ScheduleView />;
+      break;
     case 'activities':
-      return <ActivitiesView />;
+      view = <ActivitiesView />;
+      break;
     case 'grades':
-      return <GradesView />;
+      view = <GradesView />;
+      break;
     case 'credits':
-      return <CreditsView />;
+      view = <CreditsView />;
+      break;
     case 'retakes':
-      return <RetakesView />;
+      view = <RetakesView />;
+      break;
     case 'revisions':
-      return <RevisionsModule />;
+      view = <RevisionsModule />;
+      break;
     case 'documents':
-      return <DocumentsView />;
+      view = <DocumentsView />;
+      break;
     case 'viewer':
-      return <ViewerView />;
+      view = <ViewerView />;
+      break;
     case 'search':
-      return <SearchView />;
+      view = <SearchView />;
+      break;
     case 'notifications':
-      return <NotificationsView />;
+      view = <NotificationsView />;
+      break;
     case 'projects':
-      return <ProjectsView />;
+      view = <ProjectsView />;
+      break;
     case 'presentations':
-      return <PresentationsView />;
+      view = <PresentationsView />;
+      break;
     case 'flashcards':
-      return <FlashcardsView />;
+      view = <FlashcardsView />;
+      break;
     case 'statistics':
-      return <StatisticsView />;
+      view = <StatisticsView />;
+      break;
     case 'journal':
-      return <JournalView />;
+      view = <JournalView />;
+      break;
     case 'vault':
-      return <VaultView />;
+      view = <VaultView />;
+      break;
     case 'ai':
-      return <AIView />;
+      view = <AIView />;
+      break;
     case 'settings':
-      return <SettingsView />;
+      view = <SettingsView />;
+      break;
     case 'security':
-      return <SecurityView />;
+      view = <SecurityView />;
+      break;
     case 'backup':
-      return <BackupAndSyncView />;
+      view = <BackupAndSyncView />;
+      break;
     default:
-      return <DashboardModule />;
+      view = <DashboardModule />;
   }
+
+  return (
+    <div key={activeModule} className="lk-view-enter">
+      {view}
+    </div>
+  );
 }
 
 export default function App() {

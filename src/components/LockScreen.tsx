@@ -18,27 +18,32 @@ export function LockScreen() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/95 p-4">
-      <div className="w-full max-w-sm rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-xl">
-        <div className="flex items-center gap-3 mb-4">
-          <div className="p-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100">
-            <Lock className="w-5 h-5" />
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 lk-canvas">
+      <div
+        className="fixed inset-0 backdrop-blur-xl bg-slate-950/35 dark:bg-slate-950/60"
+        aria-hidden="true"
+      />
+      <div className="relative w-full max-w-sm lk-glass-elevated rounded-3xl p-7 lk-panel-enter">
+        <div className="flex flex-col items-center text-center mb-6">
+          <div
+            className="w-14 h-14 rounded-2xl flex items-center justify-center mb-3 text-white shadow-lg"
+            style={{ background: 'linear-gradient(145deg, var(--lk-accent), var(--lk-accent-hover))' }}
+          >
+            <Lock className="w-6 h-6" />
           </div>
-          <div>
-            <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-              LK University OS verrouillé
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {db.settings.studentName}
-            </p>
-          </div>
+          <h2 className="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">
+            LK University OS
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            {db.settings.studentName || 'Espace personnel verrouillé'}
+          </p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label
               htmlFor="unlock-pin-input"
-              className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5 text-center"
             >
               Saisissez votre code PIN
             </label>
@@ -53,25 +58,25 @@ export function LockScreen() {
                 setPin(e.target.value);
               }}
               placeholder="••••"
-              className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-center tracking-widest font-mono text-lg"
+              className="lk-input px-4 py-3 text-center tracking-[0.45em] font-mono text-xl"
             />
           </div>
 
           {error && (
-            <p className="text-sm text-rose-600 dark:text-rose-400" role="alert">
+            <p className="text-xs text-rose-600 dark:text-rose-400 text-center" role="alert">
               {error}
             </p>
           )}
 
-          <PrimaryButton type="submit" className="w-full">
+          <PrimaryButton type="submit" className="w-full py-3">
             Déverrouiller
           </PrimaryButton>
         </form>
 
-        <p className="mt-4 text-xs text-slate-500 dark:text-slate-400 text-center">
+        <p className="mt-5 text-[11px] text-slate-500 dark:text-slate-400 text-center">
           {capabilities?.biometryHardwareCheck === 'webauthn_available'
-            ? 'Authentificateur matériel détecté · Verrouillage par PIN actif'
-            : 'Protection locale active'}
+            ? 'Authentification matérielle détectée · Code PIN requis'
+            : 'Chiffrement local actif'}
         </p>
       </div>
     </div>

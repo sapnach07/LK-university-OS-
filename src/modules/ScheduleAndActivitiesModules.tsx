@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { Plus, Trash2, X } from 'lucide-react';
 import { ACTIVITY_KIND_LABELS, ACTIVITY_STATUS_LABELS } from '../core/activityEngine';
 import { Activity, ActivityDateChange, ActivityKind, ActivityStatus, ScheduleSlot } from '../core/types';
 import { generateUid } from '../lk-core';
@@ -7,10 +7,14 @@ import { useUniversity } from '../state/UniversityContext';
 import {
   DAY_NAMES,
   EmptyState,
+  GlassGroup,
+  lkInputClass,
+  lkSelectClass,
   Panel,
   PrimaryButton,
   SecondaryButton,
   SectionHeader,
+  SegmentedControl,
 } from '../components/ui/SharedPrimitives';
 
 export function ScheduleView() {
@@ -19,6 +23,7 @@ export function ScheduleView() {
   const yearSubjects = db.subjects.filter((s) => s.yearId === activeYearId);
   const yearSlots = db.scheduleSlots.filter((sl) => sl.yearId === activeYearId);
   const [viewMode, setViewMode] = useState<'emploi' | 'calendrier'>('emploi');
+  const [showSlotForm, setShowSlotForm] = useState(false);
 
   const [subjectId, setSubjectId] = useState('');
   const effectiveSubjectId = db.subjects.some((s) => s.id === subjectId)
@@ -50,10 +55,10 @@ export function ScheduleView() {
       slotType,
     });
     setRoom('');
+    setShowSlotForm(false);
     notifyFeedback('success', 'Créneau ajouté à l’emploi du temps.');
   };
 
-  // Unified chronological events for centralized calendar
   const calendarEvents = [
     ...db.activities.map((a) => {
       const sub = db.subjects.find((s) => s.id === a.subjectId);
@@ -93,183 +98,188 @@ export function ScheduleView() {
   ].sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
 
   return (
-    <div>
+    <div className="space-y-6">
       <SectionHeader
-        title="Emploi du temps & Calendrier centralisé"
-        subtitle="Consultez votre grille hebdomadaire et toutes vos échéances (cours, évaluations, exposés et révisions) au même endroit."
+        kicker="Organisation"
+        title="Emploi du temps"
+        subtitle="Grille hebdomadaire et agenda chronologique unifié de toutes vos échéances."
         action={
-          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
-            <button
-              type="button"
-              onClick={() => setViewMode('emploi')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
-                viewMode === 'emploi'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              Grille hebdomadaire
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('calendrier')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
-                viewMode === 'calendrier'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              Calendrier global ({calendarEvents.length})
-            </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <SegmentedControl
+              ariaLabel="Mode d'affichage du calendrier"
+              value={viewMode}
+              onChange={setViewMode}
+              options={[
+                { value: 'emploi', label: 'Semaine' },
+                { value: 'calendrier', label: 'Agenda', count: calendarEvents.length },
+              ]}
+            />
+            {viewMode === 'emploi' && (
+              <PrimaryButton onClick={() => setShowSlotForm((v) => !v)}>
+                {showSlotForm ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                <span>{showSlotForm ? 'Fermer' : 'Créneau'}</span>
+              </PrimaryButton>
+            )}
           </div>
         }
       />
 
+      {viewMode === 'emploi' && showSlotForm && (
+        <Panel variant="elevated" className="lk-panel-enter">
+          <h2 className="text-base font-semibold mb-4">Ajouter un créneau</h2>
+          <form onSubmit={handleAddSlot} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+            <select
+              value={effectiveSubjectId}
+              onChange={(e) => setSubjectId(e.target.value)}
+              className={`lg:col-span-2 ${lkSelectClass}`}
+            >
+              {db.subjects.length === 0 ? (
+                <option value="">Aucune matière enregistrée</option>
+              ) : (
+                db.subjects.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.code} · {s.name}
+                  </option>
+                ))
+              )}
+            </select>
+            <select
+              value={dayOfWeek}
+              onChange={(e) => setDayOfWeek(Number(e.target.value) as 1 | 2 | 3 | 4 | 5 | 6)}
+              className={lkSelectClass}
+            >
+              {[1, 2, 3, 4, 5, 6].map((d) => (
+                <option key={d} value={d}>
+                  {DAY_NAMES[d]}
+                </option>
+              ))}
+            </select>
+            <input
+              type="time"
+              aria-label="Heure de début"
+              value={startTime}
+              onChange={(e) => setStartTime(e.target.value)}
+              className={lkInputClass}
+            />
+            <input
+              type="time"
+              aria-label="Heure de fin"
+              value={endTime}
+              onChange={(e) => setEndTime(e.target.value)}
+              className={lkInputClass}
+            />
+            <select
+              value={slotType}
+              onChange={(e) => setSlotType(e.target.value as ScheduleSlot['slotType'])}
+              className={lkSelectClass}
+            >
+              <option value="CM">CM</option>
+              <option value="TD">TD</option>
+              <option value="TP">TP</option>
+              <option value="Autre">Autre</option>
+            </select>
+            <input
+              value={room}
+              onChange={(e) => setRoom(e.target.value)}
+              placeholder="Salle / Amphithéâtre"
+              className={`sm:col-span-2 lg:col-span-4 ${lkInputClass}`}
+            />
+            <div className="sm:col-span-2 lg:col-span-2 flex justify-end gap-2">
+              <SecondaryButton onClick={() => setShowSlotForm(false)}>Annuler</SecondaryButton>
+              <PrimaryButton type="submit">Ajouter</PrimaryButton>
+            </div>
+          </form>
+        </Panel>
+      )}
+
       {viewMode === 'emploi' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-          <div className="lg:col-span-3 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {[1, 2, 3, 4, 5, 6].map((day) => {
-              const daySlots = yearSlots
-                .filter((s) => s.dayOfWeek === day)
-                .sort((a, b) => a.startTime.localeCompare(b.startTime));
-              return (
-                <Panel key={day}>
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 pb-2 border-b border-slate-100 dark:border-slate-800 mb-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {[1, 2, 3, 4, 5, 6].map((day) => {
+            const daySlots = yearSlots
+              .filter((s) => s.dayOfWeek === day)
+              .sort((a, b) => a.startTime.localeCompare(b.startTime));
+            return (
+              <Panel key={day} variant={daySlots.length > 0 ? 'default' : 'subtle'} className="space-y-3">
+                <div className="flex items-center justify-between pb-2.5 lk-hairline-b">
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                     {DAY_NAMES[day]}
                   </h2>
-                  {daySlots.length === 0 ? (
-                    <p className="text-xs text-slate-400">Aucun cours planifié</p>
-                  ) : (
-                    <ul className="space-y-2.5">
-                      {daySlots.map((slot) => {
-                        const sub = db.subjects.find((s) => s.id === slot.subjectId);
-                        return (
-                          <li
-                            key={slot.id}
-                            className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 flex items-start justify-between gap-2"
-                          >
-                            <div className="min-w-0">
-                              <div className="text-xs font-mono-nums text-slate-500">
-                                {slot.startTime} - {slot.endTime} · {slot.slotType}
-                              </div>
-                              <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                                {sub?.name ?? 'Cours'}
-                              </div>
-                              <div className="text-xs text-slate-500 truncate">{slot.room}</div>
-                            </div>
-                            <button
-                              type="button"
-                              aria-label={`Supprimer créneau ${sub?.name ?? ''}`}
-                              onClick={() => deleteWithTrash('slot', slot.id, `${DAY_NAMES[day]} ${sub?.name ?? ''}`)}
-                              className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </Panel>
-              );
-            })}
-          </div>
-
-          <Panel>
-            <h2 className="text-base font-semibold mb-3">Ajouter un créneau</h2>
-            <form onSubmit={handleAddSlot} className="space-y-3">
-              <select
-                value={effectiveSubjectId}
-                onChange={(e) => setSubjectId(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-              >
-                {db.subjects.length === 0 ? (
-                  <option value="">Aucune matière enregistrée</option>
-                ) : (
-                  db.subjects.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.code} · {s.name}
-                    </option>
-                  ))
-                )}
-              </select>
-              <select
-                value={dayOfWeek}
-                onChange={(e) => setDayOfWeek(Number(e.target.value) as 1 | 2 | 3 | 4 | 5 | 6)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-              >
-                {[1, 2, 3, 4, 5, 6].map((d) => (
-                  <option key={d} value={d}>
-                    {DAY_NAMES[d]}
-                  </option>
-                ))}
-              </select>
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="time"
-                  value={startTime}
-                  onChange={(e) => setStartTime(e.target.value)}
-                  className="px-2.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                />
-                <input
-                  type="time"
-                  value={endTime}
-                  onChange={(e) => setEndTime(e.target.value)}
-                  className="px-2.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  value={slotType}
-                  onChange={(e) => setSlotType(e.target.value as ScheduleSlot['slotType'])}
-                  className="px-2.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                >
-                  <option value="CM">CM</option>
-                  <option value="TD">TD</option>
-                  <option value="TP">TP</option>
-                  <option value="Autre">Autre</option>
-                </select>
-                <input
-                  value={room}
-                  onChange={(e) => setRoom(e.target.value)}
-                  placeholder="Salle"
-                  className="px-2.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                />
-              </div>
-              <PrimaryButton type="submit" className="w-full">
-                Ajouter le créneau
-              </PrimaryButton>
-            </form>
-          </Panel>
-        </div>
-      ) : (
-        <Panel>
-          <h2 className="text-base font-semibold mb-4">Agenda chronologique unifié</h2>
-          {calendarEvents.length === 0 ? (
-            <EmptyState
-              title="Agenda vide"
-              description="Ajoutez des évaluations, des exposés ou générez un plan de révision."
-            />
-          ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {calendarEvents.map((ev) => (
-                <div key={ev.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                      {ev.title}
-                    </div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400">
-                      {ev.category} · {ev.subtitle}
-                    </div>
-                  </div>
-                  <div className="text-xs font-mono-nums font-semibold text-slate-700 dark:text-slate-300">
-                    {ev.date} · {ev.time}
-                  </div>
+                  <span className="text-[11px] font-mono-nums text-slate-400">
+                    {daySlots.length > 0 ? `${daySlots.length} cours` : 'Libre'}
+                  </span>
                 </div>
-              ))}
+                {daySlots.length === 0 ? (
+                  <p className="text-xs text-slate-400 dark:text-slate-500 py-2">
+                    Aucun cours planifié
+                  </p>
+                ) : (
+                  <ul className="lk-divide-y">
+                    {daySlots.map((slot) => {
+                      const sub = db.subjects.find((s) => s.id === slot.subjectId);
+                      return (
+                        <li key={slot.id} className="py-2.5 flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div
+                              className="text-xs font-mono-nums font-medium"
+                              style={{ color: 'var(--lk-accent-text)' }}
+                            >
+                              {slot.startTime} – {slot.endTime} · {slot.slotType}
+                            </div>
+                            <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate mt-0.5">
+                              {sub?.name ?? 'Cours'}
+                            </div>
+                            <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                              {slot.room}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label={`Supprimer créneau ${sub?.name ?? ''}`}
+                            onClick={() =>
+                              deleteWithTrash('slot', slot.id, `${DAY_NAMES[day]} ${sub?.name ?? ''}`)
+                            }
+                            className="p-1.5 rounded-xl text-slate-400 hover:text-rose-600 lk-glass-hover cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </Panel>
+            );
+          })}
+        </div>
+      ) : calendarEvents.length === 0 ? (
+        <EmptyState
+          title="Agenda vide"
+          description="Ajoutez des évaluations, des exposés ou générez un plan de révision pour les voir apparaître ici."
+        />
+      ) : (
+        <GlassGroup
+          title="Agenda chronologique unifié"
+          description="Activités, exposés et créneaux de révision classés par date."
+        >
+          {calendarEvents.map((ev) => (
+            <div
+              key={ev.id}
+              className="px-5 sm:px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 lk-glass-hover"
+            >
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                  {ev.title}
+                </div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {ev.category} · {ev.subtitle}
+                </div>
+              </div>
+              <div className="text-xs font-mono-nums font-medium text-slate-600 dark:text-slate-300 shrink-0">
+                {ev.date} · {ev.time}
+              </div>
             </div>
-          )}
-        </Panel>
+          ))}
+        </GlassGroup>
       )}
     </div>
   );
@@ -280,6 +290,7 @@ export function ActivitiesView() {
     useUniversity();
 
   const [filterStatus, setFilterStatus] = useState<'all' | ActivityStatus>('all');
+  const [showForm, setShowForm] = useState(db.activities.length === 0 && db.subjects.length > 0);
   const [title, setTitle] = useState('');
   const [kind, setKind] = useState<ActivityKind>('devoir');
   const [subjectId, setSubjectId] = useState('');
@@ -320,6 +331,7 @@ export function ActivitiesView() {
       dateHistory: [],
     });
     setTitle('');
+    setShowForm(false);
     notifyFeedback('success', 'Activité enregistrée.');
   };
 
@@ -341,161 +353,49 @@ export function ActivitiesView() {
     .filter((a) => filterStatus === 'all' || a.status === filterStatus)
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
 
+  const filterOptions: { value: 'all' | ActivityStatus; label: string; count?: number }[] = [
+    { value: 'all', label: 'Toutes', count: db.activities.length },
+    ...(Object.keys(ACTIVITY_STATUS_LABELS) as ActivityStatus[]).map((st) => ({
+      value: st,
+      label: ACTIVITY_STATUS_LABELS[st],
+    })),
+  ];
+
   return (
-    <div>
+    <div className="space-y-6">
       <SectionHeader
-        title="Interrogations, TP, Devoirs, Examens & Présentations"
-        subtitle="Suivez le cycle complet de chaque activité et journalisez reports ou annulations."
+        kicker="Échéances"
+        title="Activités & Évaluations"
+        subtitle="Interrogations, TP, devoirs, examens et présentations avec suivi des reports et annulations."
+        action={
+          <PrimaryButton onClick={() => setShowForm((v) => !v)}>
+            {showForm ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+            <span>{showForm ? 'Fermer' : 'Nouvelle activité'}</span>
+          </PrimaryButton>
+        }
       />
 
-      <div className="flex flex-wrap gap-1.5 mb-5">
-        <button
-          type="button"
-          onClick={() => setFilterStatus('all')}
-          className={`px-3 py-1.5 text-xs font-medium rounded-lg cursor-pointer ${
-            filterStatus === 'all'
-              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
-          }`}
-        >
-          Toutes ({db.activities.length})
-        </button>
-        {(Object.keys(ACTIVITY_STATUS_LABELS) as ActivityStatus[]).map((st) => (
-          <button
-            key={st}
-            type="button"
-            onClick={() => setFilterStatus(st)}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg cursor-pointer ${
-              filterStatus === st
-                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
-            }`}
-          >
-            {ACTIVITY_STATUS_LABELS[st]}
-          </button>
-        ))}
-      </div>
+      <SegmentedControl
+        ariaLabel="Filtrer les activités par statut"
+        options={filterOptions}
+        value={filterStatus}
+        onChange={setFilterStatus}
+      />
 
-      {rescheduleTarget && (
-        <Panel className="mb-6">
-          <h2 className="text-base font-semibold mb-3">
-            Reporter ou annuler : {rescheduleTarget.title}
-          </h2>
-          <form onSubmit={handleRescheduleSubmit} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-            <select
-              value={changeKind}
-              onChange={(e) => setChangeKind(e.target.value as ActivityDateChange['kind'])}
-              className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-            >
-              <option value="report">Report de date</option>
-              <option value="modification">Modification d’horaire</option>
-              <option value="annulation">Annulation</option>
-            </select>
-            <input
-              type="date"
-              value={newDate}
-              disabled={changeKind === 'annulation'}
-              onChange={(e) => setNewDate(e.target.value)}
-              className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-            />
-            <input
-              value={changeReason}
-              onChange={(e) => setChangeReason(e.target.value)}
-              placeholder="Motif du changement"
-              className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-            />
-            <div className="flex gap-2">
-              <PrimaryButton type="submit">Confirmer</PrimaryButton>
-              <SecondaryButton onClick={() => setRescheduleTarget(null)}>Annuler</SecondaryButton>
-            </div>
-          </form>
-        </Panel>
-      )}
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 space-y-3">
-          {filtered.length === 0 ? (
-            <EmptyState
-              title="Aucune activité dans ce filtre"
-              description="Créez une interrogation, un TP, un devoir ou un examen."
-            />
-          ) : (
-            filtered.map((act) => {
-              const sub = db.subjects.find((s) => s.id === act.subjectId);
-              const prof = db.professors.find((p) => p.id === act.professorId);
-              return (
-                <Panel key={act.id}>
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                        {act.title}
-                      </h3>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {ACTIVITY_KIND_LABELS[act.kind]} · {sub?.name ?? 'Matière'}
-                        {prof ? ` · ${prof.name}` : ''} · Coeff. {act.coefficient} · Échéance{' '}
-                        <span className="font-mono-nums">{act.dueDate}</span>
-                      </p>
-                      {act.dateHistory.length > 0 && (
-                        <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
-                          Dernier changement : {act.dateHistory[0].kind} ({act.dateHistory[0].oldDate} →{' '}
-                          {act.dateHistory[0].newDate}) — {act.dateHistory[0].reason}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <select
-                        aria-label={`Statut de ${act.title}`}
-                        value={act.status}
-                        onChange={(e) =>
-                          upsertActivity({ ...act, status: e.target.value as ActivityStatus })
-                        }
-                        className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                      >
-                        {(Object.keys(ACTIVITY_STATUS_LABELS) as ActivityStatus[]).map((st) => (
-                          <option key={st} value={st}>
-                            {ACTIVITY_STATUS_LABELS[st]}
-                          </option>
-                        ))}
-                      </select>
-                      <SecondaryButton
-                        className="text-xs py-1.5 px-2.5"
-                        onClick={() => {
-                          setRescheduleTarget(act);
-                          setNewDate(act.dueDate);
-                        }}
-                      >
-                        Reporter / Annuler
-                      </SecondaryButton>
-                      <button
-                        type="button"
-                        aria-label={`Supprimer ${act.title}`}
-                        onClick={() => deleteWithTrash('activity', act.id, act.title)}
-                        className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                </Panel>
-              );
-            })
-          )}
-        </div>
-
-        <Panel>
-          <h2 className="text-base font-semibold mb-3">Nouvelle activité</h2>
-          <form onSubmit={handleCreate} className="space-y-3">
+      {showForm && (
+        <Panel variant="elevated" className="lk-panel-enter">
+          <h2 className="text-base font-semibold mb-4">Créer une activité</h2>
+          <form onSubmit={handleCreate} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
             <input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Titre (ex. Devoir Graphes n°2)"
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+              className={`lg:col-span-2 ${lkInputClass}`}
             />
             <select
               value={kind}
               onChange={(e) => setKind(e.target.value as ActivityKind)}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+              className={lkSelectClass}
             >
               {(Object.keys(ACTIVITY_KIND_LABELS) as ActivityKind[]).map((k) => (
                 <option key={k} value={k}>
@@ -506,7 +406,7 @@ export function ActivitiesView() {
             <select
               value={effectiveSubjectId}
               onChange={(e) => setSubjectId(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+              className={`lg:col-span-2 ${lkSelectClass}`}
             >
               {db.subjects.length === 0 ? (
                 <option value="">Aucune matière enregistrée</option>
@@ -518,37 +418,147 @@ export function ActivitiesView() {
                 ))
               )}
             </select>
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                type="date"
-                value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
-                className="px-2.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-              />
-              <input
-                type="time"
-                value={dueTime}
-                onChange={(e) => setDueTime(e.target.value)}
-                className="px-2.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-              />
-            </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Coefficient</label>
+              <label className="block text-[11px] text-slate-500 mb-1">Coeff.</label>
               <input
                 type="number"
                 step="0.5"
                 min={0.5}
                 value={coefficient}
                 onChange={(e) => setCoefficient(Number(e.target.value))}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                className={`w-full ${lkInputClass}`}
               />
             </div>
-            <PrimaryButton type="submit" className="w-full">
-              Créer l’activité
-            </PrimaryButton>
+            <input
+              type="date"
+              aria-label="Date d’échéance"
+              value={dueDate}
+              onChange={(e) => setDueDate(e.target.value)}
+              className={lkInputClass}
+            />
+            <input
+              type="time"
+              aria-label="Heure d’échéance"
+              value={dueTime}
+              onChange={(e) => setDueTime(e.target.value)}
+              className={lkInputClass}
+            />
+            <div className="sm:col-span-2 lg:col-span-4 flex justify-end gap-2">
+              <SecondaryButton onClick={() => setShowForm(false)}>Annuler</SecondaryButton>
+              <PrimaryButton type="submit">Créer l’activité</PrimaryButton>
+            </div>
           </form>
         </Panel>
-      </div>
+      )}
+
+      {rescheduleTarget && (
+        <Panel variant="elevated" className="lk-panel-enter">
+          <h2 className="text-base font-semibold mb-3">
+            Reporter ou annuler : {rescheduleTarget.title}
+          </h2>
+          <form onSubmit={handleRescheduleSubmit} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <select
+              value={changeKind}
+              onChange={(e) => setChangeKind(e.target.value as ActivityDateChange['kind'])}
+              className={lkSelectClass}
+            >
+              <option value="report">Report de date</option>
+              <option value="modification">Modification d’horaire</option>
+              <option value="annulation">Annulation</option>
+            </select>
+            <input
+              type="date"
+              value={newDate}
+              disabled={changeKind === 'annulation'}
+              onChange={(e) => setNewDate(e.target.value)}
+              className={lkInputClass}
+            />
+            <input
+              value={changeReason}
+              onChange={(e) => setChangeReason(e.target.value)}
+              placeholder="Motif du changement"
+              className={lkInputClass}
+            />
+            <div className="flex gap-2">
+              <PrimaryButton type="submit">Confirmer</PrimaryButton>
+              <SecondaryButton onClick={() => setRescheduleTarget(null)}>Annuler</SecondaryButton>
+            </div>
+          </form>
+        </Panel>
+      )}
+
+      {filtered.length === 0 ? (
+        <EmptyState
+          title="Aucune activité dans ce filtre"
+          description="Créez une interrogation, un TP, un devoir ou un examen pour suivre vos échéances."
+          actionLabel={showForm ? undefined : 'Nouvelle activité'}
+          onAction={showForm ? undefined : () => setShowForm(true)}
+        />
+      ) : (
+        <GlassGroup>
+          {filtered.map((act) => {
+            const sub = db.subjects.find((s) => s.id === act.subjectId);
+            const prof = db.professors.find((p) => p.id === act.professorId);
+            return (
+              <div
+                key={act.id}
+                className="px-5 sm:px-6 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 lk-glass-hover"
+              >
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {act.title}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    {ACTIVITY_KIND_LABELS[act.kind]} · {sub?.name ?? 'Matière'}
+                    {prof ? ` · ${prof.name}` : ''} · Coeff. {act.coefficient} ·{' '}
+                    <span className="font-mono-nums">{act.dueDate}</span>
+                  </p>
+                  {act.dateHistory.length > 0 && (
+                    <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                      {act.dateHistory[0].kind} ({act.dateHistory[0].oldDate} → {act.dateHistory[0].newDate}) —{' '}
+                      {act.dateHistory[0].reason}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <select
+                    aria-label={`Statut de ${act.title}`}
+                    value={act.status}
+                    onChange={(e) =>
+                      upsertActivity({ ...act, status: e.target.value as ActivityStatus })
+                    }
+                    className={`${lkSelectClass} py-1.5 text-xs`}
+                  >
+                    {(Object.keys(ACTIVITY_STATUS_LABELS) as ActivityStatus[]).map((st) => (
+                      <option key={st} value={st}>
+                        {ACTIVITY_STATUS_LABELS[st]}
+                      </option>
+                    ))}
+                  </select>
+                  <SecondaryButton
+                    className="text-xs py-1.5 px-3"
+                    onClick={() => {
+                      setRescheduleTarget(act);
+                      setNewDate(act.dueDate);
+                    }}
+                  >
+                    Reporter / Annuler
+                  </SecondaryButton>
+                  <button
+                    type="button"
+                    aria-label={`Supprimer ${act.title}`}
+                    onClick={() => deleteWithTrash('activity', act.id, act.title)}
+                    className="p-1.5 rounded-xl text-slate-400 hover:text-rose-600 lk-glass-hover cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </GlassGroup>
+      )}
     </div>
   );
 }

@@ -22,11 +22,28 @@ import { downloadTextFile } from '../services/native/capacitorBridge';
 import { estimateStorageUsage } from '../services/storage/indexedDbAdapter';
 import { useUniversity } from '../state/UniversityContext';
 import {
+  GlassGroup,
+  lkInputClass,
+  lkSelectClass,
+  lkTextareaClass,
   Panel,
   PrimaryButton,
   SecondaryButton,
   SectionHeader,
+  SegmentedControl,
 } from '../components/ui/SharedPrimitives';
+
+const ACCENT_OPTIONS: {
+  id: AppSettings['accentColor'];
+  label: string;
+  swatch: string;
+}[] = [
+  { id: 'cobalt', label: 'Cobalt', swatch: '#0a66ff' },
+  { id: 'emerald', label: 'Émeraude', swatch: '#059669' },
+  { id: 'indigo', label: 'Indigo', swatch: '#5856d6' },
+  { id: 'amber', label: 'Ambre', swatch: '#d97706' },
+  { id: 'crimson', label: 'Carmin', swatch: '#e11d48' },
+];
 
 export function AIView() {
   const { db, updateSettings, notifyFeedback } = useUniversity();
@@ -106,223 +123,211 @@ export function AIView() {
   };
 
   return (
-    <div>
+    <div className="space-y-6">
       <SectionHeader
-        title="Assistant LK AI (Architecture multi-fournisseurs)"
-        subtitle="Module optionnel avec gestion des priorités, quotas et bascule de secours. L’application complète reste 100 % fonctionnelle sans IA."
+        kicker="Optionnel"
+        title="Assistant LK AI"
+        subtitle="Architecture multi-fournisseurs avec gestion des priorités, quotas et bascule de secours. L’application reste 100 % autonome sans IA."
       />
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 space-y-6">
-          <Panel>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-4">
-              {(Object.keys(AI_MODE_LABELS) as AIAssistantMode[]).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setMode(m)}
-                  className={`px-3 py-2 text-left rounded-lg border text-xs cursor-pointer transition-colors ${
-                    mode === m
-                      ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 border-transparent font-semibold'
-                      : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {AI_MODE_LABELS[m].label}
-                </button>
-              ))}
-            </div>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <Panel variant="elevated" className="lg:col-span-8 space-y-5">
+          <SegmentedControl
+            ariaLabel="Mode de l’assistant LK AI"
+            value={mode}
+            onChange={setMode}
+            options={(Object.keys(AI_MODE_LABELS) as AIAssistantMode[]).map((m) => ({
+              value: m,
+              label: AI_MODE_LABELS[m].label,
+            }))}
+          />
 
-            <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
-              {AI_MODE_LABELS[mode].description}
-            </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {AI_MODE_LABELS[mode].description}
+          </p>
 
-            <form onSubmit={handleSend} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <select
-                  aria-label="Associer une matière en contexte"
-                  value={selectedSubjectId}
-                  onChange={(e) => setSelectedSubjectId(e.target.value)}
-                  className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                >
-                  <option value="">Contexte matière (optionnel)</option>
-                  {db.subjects.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.code} · {s.name}
+          <form onSubmit={handleSend} className="space-y-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <select
+                aria-label="Associer une matière en contexte"
+                value={selectedSubjectId}
+                onChange={(e) => setSelectedSubjectId(e.target.value)}
+                className={`${lkSelectClass} text-xs`}
+              >
+                <option value="">Contexte matière (optionnel)</option>
+                {db.subjects.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.code} · {s.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Associer un document personnel"
+                value={selectedDocId}
+                onChange={(e) => setSelectedDocId(e.target.value)}
+                className={`${lkSelectClass} text-xs`}
+              >
+                <option value="">Document personnel (optionnel)</option>
+                {db.documents
+                  .filter((d) => Boolean(d.textContent))
+                  .map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
                     </option>
                   ))}
-                </select>
-                <select
-                  aria-label="Associer un document personnel"
-                  value={selectedDocId}
-                  onChange={(e) => setSelectedDocId(e.target.value)}
-                  className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                >
-                  <option value="">Document personnel (optionnel)</option>
-                  {db.documents
-                    .filter((d) => Boolean(d.textContent))
-                    .map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name}
-                      </option>
-                    ))}
-                </select>
-              </div>
+              </select>
+            </div>
 
-              <textarea
-                rows={4}
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                placeholder="Posez votre question, demandez un résumé, un plan de révision ou un QCM..."
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-              />
+            <textarea
+              rows={5}
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              placeholder="Posez votre question, demandez un résumé, un plan de révision ou un QCM..."
+              className={`w-full ${lkTextareaClass}`}
+            />
 
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                Proxy Gemini :{' '}
+                {serverGeminiAvailable === null
+                  ? 'vérification...'
+                  : serverGeminiAvailable
+                  ? 'clé détectée côté serveur'
+                  : 'non configuré côté serveur'}
+              </span>
+              <PrimaryButton type="submit" disabled={loading}>
+                <Send className="w-4 h-4" />
+                <span>{loading ? 'Traitement...' : 'Envoyer'}</span>
+              </PrimaryButton>
+            </div>
+          </form>
+
+          {errorText && (
+            <div className="lk-panel-enter p-4 rounded-2xl bg-amber-500/10 text-sm text-amber-800 dark:text-amber-200 whitespace-pre-line">
+              {errorText}
+            </div>
+          )}
+
+          {responseText && (
+            <div className="lk-panel-enter p-5 rounded-2xl lk-glass-subtle text-sm whitespace-pre-wrap leading-relaxed">
+              {responseText}
+            </div>
+          )}
+        </Panel>
+
+        <GlassGroup
+          title="Fournisseurs & Quotas"
+          description="Ordre de priorité et limites quotidiennes."
+          className="lg:col-span-4"
+        >
+          {db.settings.ai.providers.map((prov) => (
+            <div key={prov.id} className="px-4 py-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-slate-500">
-                  Proxy serveur Gemini :{' '}
-                  {serverGeminiAvailable === null
-                    ? 'vérification...'
-                    : serverGeminiAvailable
-                    ? 'clé détectée côté serveur'
-                    : 'non configuré côté serveur'}
+                <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={prov.enabled}
+                    onChange={(e) =>
+                      updateSettings((prev) => ({
+                        ...prev,
+                        ai: {
+                          ...prev.ai,
+                          providers: prev.ai.providers.map((p) =>
+                            p.id === prov.id ? { ...p, enabled: e.target.checked } : p
+                          ),
+                        },
+                      }))
+                    }
+                  />
+                  <span>{prov.name}</span>
+                </label>
+                <span className="text-xs font-mono-nums text-slate-500 dark:text-slate-400">
+                  {prov.dailyQuotaUsed}/{prov.dailyQuotaLimit}
                 </span>
-                <PrimaryButton type="submit" disabled={loading}>
-                  <Send className="w-4 h-4" />
-                  <span>{loading ? 'Traitement...' : 'Envoyer'}</span>
-                </PrimaryButton>
               </div>
-            </form>
 
-            {errorText && (
-              <div className="mt-4 p-4 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-sm text-amber-900 dark:text-amber-200 whitespace-pre-line">
-                {errorText}
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  min={1}
+                  aria-label={`Priorité ${prov.name}`}
+                  value={prov.priority}
+                  onChange={(e) =>
+                    updateSettings((prev) => ({
+                      ...prev,
+                      ai: {
+                        ...prev.ai,
+                        providers: prev.ai.providers.map((p) =>
+                          p.id === prov.id ? { ...p, priority: Number(e.target.value) || 1 } : p
+                        ),
+                      },
+                    }))
+                  }
+                  className={`${lkInputClass} px-2.5 py-1.5 text-xs`}
+                  placeholder="Priorité"
+                />
+                <input
+                  value={prov.modelName}
+                  aria-label={`Modèle ${prov.name}`}
+                  onChange={(e) =>
+                    updateSettings((prev) => ({
+                      ...prev,
+                      ai: {
+                        ...prev.ai,
+                        providers: prev.ai.providers.map((p) =>
+                          p.id === prov.id ? { ...p, modelName: e.target.value } : p
+                        ),
+                      },
+                    }))
+                  }
+                  className={`${lkInputClass} px-2.5 py-1.5 text-xs`}
+                  placeholder="Modèle"
+                />
               </div>
-            )}
 
-            {responseText && (
-              <div className="mt-4 p-4 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm whitespace-pre-wrap">
-                {responseText}
-              </div>
-            )}
-          </Panel>
-        </div>
+              {prov.id !== 'gemini_server' && (
+                <input
+                  value={prov.endpointUrl || ''}
+                  onChange={(e) =>
+                    updateSettings((prev) => ({
+                      ...prev,
+                      ai: {
+                        ...prev.ai,
+                        providers: prev.ai.providers.map((p) =>
+                          p.id === prov.id ? { ...p, endpointUrl: e.target.value } : p
+                        ),
+                      },
+                    }))
+                  }
+                  placeholder="URL endpoint (ex. http://localhost:11434/v1/chat/completions)"
+                  className={`w-full ${lkInputClass} px-2.5 py-1.5 text-xs`}
+                />
+              )}
+            </div>
+          ))}
 
-        <Panel className="space-y-4">
-          <div className="flex items-center gap-2">
-            <Bot className="w-4 h-4" />
-            <h2 className="text-base font-semibold">Fournisseurs & Quotas</h2>
-          </div>
-
-          <div className="space-y-3">
-            {db.settings.ai.providers.map((prov) => (
-              <div
-                key={prov.id}
-                className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 space-y-2"
-              >
-                <div className="flex items-center justify-between">
-                  <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={prov.enabled}
-                      onChange={(e) =>
-                        updateSettings((prev) => ({
-                          ...prev,
-                          ai: {
-                            ...prev.ai,
-                            providers: prev.ai.providers.map((p) =>
-                              p.id === prov.id ? { ...p, enabled: e.target.checked } : p
-                            ),
-                          },
-                        }))
-                      }
-                    />
-                    <span>{prov.name}</span>
-                  </label>
-                  <span className="text-xs font-mono-nums text-slate-500">
-                    {prov.dailyQuotaUsed}/{prov.dailyQuotaLimit}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <input
-                    type="number"
-                    min={1}
-                    aria-label={`Priorité ${prov.name}`}
-                    value={prov.priority}
-                    onChange={(e) =>
-                      updateSettings((prev) => ({
-                        ...prev,
-                        ai: {
-                          ...prev.ai,
-                          providers: prev.ai.providers.map((p) =>
-                            p.id === prov.id ? { ...p, priority: Number(e.target.value) || 1 } : p
-                          ),
-                        },
-                      }))
-                    }
-                    className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                    placeholder="Priorité"
-                  />
-                  <input
-                    value={prov.modelName}
-                    aria-label={`Modèle ${prov.name}`}
-                    onChange={(e) =>
-                      updateSettings((prev) => ({
-                        ...prev,
-                        ai: {
-                          ...prev.ai,
-                          providers: prev.ai.providers.map((p) =>
-                            p.id === prov.id ? { ...p, modelName: e.target.value } : p
-                          ),
-                        },
-                      }))
-                    }
-                    className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                    placeholder="Modèle"
-                  />
-                </div>
-
-                {prov.id !== 'gemini_server' && (
-                  <input
-                    value={prov.endpointUrl || ''}
-                    onChange={(e) =>
-                      updateSettings((prev) => ({
-                        ...prev,
-                        ai: {
-                          ...prev.ai,
-                          providers: prev.ai.providers.map((p) =>
-                            p.id === prov.id ? { ...p, endpointUrl: e.target.value } : p
-                          ),
-                        },
-                      }))
-                    }
-                    placeholder="URL endpoint (ex. http://localhost:11434/v1/chat/completions)"
-                    className="w-full px-2 py-1 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                  />
-                )}
-              </div>
-            ))}
-          </div>
-
-          <div>
-            <label className="block text-xs text-slate-500 mb-1">
-              Jeton de session fournisseur tiers (non stocké en clair)
+          <div className="px-4 py-3.5 space-y-2">
+            <label className="block text-xs text-slate-500 dark:text-slate-400">
+              Jeton de session tiers (non stocké en clair)
             </label>
             <input
               type="password"
               value={customBearer}
               onChange={(e) => setCustomBearer(e.target.value)}
-              placeholder="Optionnel pour endpoint compatible OpenAI"
-              className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+              placeholder="Optionnel (compatible OpenAI)"
+              className={`w-full ${lkInputClass} py-1.5 text-xs`}
             />
             <button
               type="button"
               onClick={() => notifyFeedback('info', 'Les quotas et priorités sont appliqués localement.')}
-              className="mt-2 text-xs text-blue-700 dark:text-blue-400 underline cursor-pointer"
+              className="flex items-center gap-1.5 text-xs font-medium hover:underline cursor-pointer"
+              style={{ color: 'var(--lk-accent-text)' }}
             >
-              À propos des quotas et secours
+              <Bot className="w-3.5 h-3.5" />
+              <span>À propos des quotas et secours</span>
             </button>
           </div>
-        </Panel>
+        </GlassGroup>
       </div>
     </div>
   );
@@ -383,256 +388,268 @@ export function SettingsView() {
   };
 
   return (
-    <div>
+    <div className="max-w-4xl mx-auto space-y-7">
       <SectionHeader
-        title="Paramètres complets & Mises à jour APK"
-        subtitle="Personnalisez l’apparence, les règles universitaires configurables, le stockage et les mises à jour Android manuelles."
+        kicker="Préférences"
+        title="Paramètres & APK"
+        subtitle="Apparence LK Liquid Glass, règles universitaires configurables et mises à jour Android."
       />
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <Panel className="space-y-4">
-          <h2 className="text-base font-semibold">Apparence, profil & démarrage</h2>
+      {/* System Settings-style grouped appearance */}
+      <GlassGroup
+        title="Apparence & Identité"
+        description="Les teintes ambiantes du verre dépoli s’adaptent instantanément à votre thème et couleur d’accent."
+      >
+        <div className="px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <label className="block text-xs text-slate-500 mb-1">Nom affiché</label>
+            <div className="text-sm font-medium text-slate-900 dark:text-slate-100">Nom affiché</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">Optionnel, visible dans votre espace</div>
+          </div>
+          <input
+            value={db.settings.studentName}
+            placeholder="Votre nom ou profil"
+            onChange={(e) =>
+              updateSettings((prev) => ({ ...prev, studentName: e.target.value }))
+            }
+            className={`sm:w-64 ${lkInputClass}`}
+          />
+        </div>
+
+        <div className="px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="text-sm font-medium text-slate-900 dark:text-slate-100">Mode visuel</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">Quartz clair ou Verre obsidienne sombre</div>
+          </div>
+          <SegmentedControl
+            ariaLabel="Choisir le thème visuel"
+            value={db.settings.theme}
+            onChange={(val) => updateSettings((prev) => ({ ...prev, theme: val }))}
+            options={[
+              { value: 'light', label: 'Clair' },
+              { value: 'dark', label: 'Sombre' },
+            ]}
+          />
+        </div>
+
+        <div className="px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="text-sm font-medium text-slate-900 dark:text-slate-100">Couleur d’accent</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">Teinte active et reflets atmosphériques</div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {ACCENT_OPTIONS.map((acc) => {
+              const selected = db.settings.accentColor === acc.id;
+              return (
+                <button
+                  key={acc.id}
+                  type="button"
+                  title={acc.label}
+                  aria-label={`Accent ${acc.label}`}
+                  aria-pressed={selected}
+                  onClick={() =>
+                    updateSettings((prev) => ({ ...prev, accentColor: acc.id }))
+                  }
+                  className={`w-8 h-8 rounded-full transition-transform cursor-pointer flex items-center justify-center ${
+                    selected ? 'scale-110 ring-2 ring-offset-2 ring-slate-900 dark:ring-white dark:ring-offset-slate-900' : 'hover:scale-105 opacity-80 hover:opacity-100'
+                  }`}
+                  style={{ backgroundColor: acc.swatch }}
+                />
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex-1 min-w-0">
+            <div className="text-sm font-medium text-slate-900 dark:text-slate-100">Page de démarrage</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">Module affiché à l’ouverture</div>
+          </div>
+          <select
+            value={db.settings.startPage}
+            onChange={(e) =>
+              updateSettings((prev) => ({
+                ...prev,
+                startPage: e.target.value as ModuleId,
+              }))
+            }
+            className={`sm:w-64 shrink-0 ${lkSelectClass}`}
+          >
+            <option value="dashboard">Tableau de bord</option>
+            <option value="schedule">Emploi du temps</option>
+            <option value="sessions">Séances de cours</option>
+            <option value="activities">Évaluations & Travaux</option>
+            <option value="revisions">Planificateur révisions</option>
+          </select>
+        </div>
+      </GlassGroup>
+
+      {/* Academic Rules */}
+      <GlassGroup
+        title="Règles universitaires configurables"
+        description="Adaptez les calculs de moyennes, crédits, compensations et rattrapages à votre établissement."
+      >
+        <div className="px-5 sm:px-6 py-5 grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <div>
+            <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1.5">Semestres / an</label>
             <input
-              value={db.settings.studentName}
-              placeholder="Votre nom ou intitulé de profil (optionnel)"
+              type="number"
+              min={1}
+              max={4}
+              value={rules.semestersPerYear}
               onChange={(e) =>
-                updateSettings((prev) => ({ ...prev, studentName: e.target.value }))
-              }
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs text-slate-500 mb-1">Thème</label>
-              <select
-                value={db.settings.theme}
-                onChange={(e) =>
-                  updateSettings((prev) => ({
-                    ...prev,
-                    theme: e.target.value as AppSettings['theme'],
-                  }))
-                }
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-              >
-                <option value="light">Clair</option>
-                <option value="dark">Sombre</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs text-slate-500 mb-1">Couleur d’accent</label>
-              <select
-                value={db.settings.accentColor}
-                onChange={(e) =>
-                  updateSettings((prev) => ({
-                    ...prev,
-                    accentColor: e.target.value as AppSettings['accentColor'],
-                  }))
-                }
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-              >
-                <option value="cobalt">Bleu Cobalt</option>
-                <option value="emerald">Émeraude</option>
-                <option value="indigo">Indigo</option>
-                <option value="amber">Ambre</option>
-                <option value="crimson">Carmin</option>
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs text-slate-500 mb-1">Page de démarrage</label>
-            <select
-              value={db.settings.startPage}
-              onChange={(e) =>
-                updateSettings((prev) => ({
-                  ...prev,
-                  startPage: e.target.value as ModuleId,
+                updateSettings((p) => ({
+                  ...p,
+                  academicRules: { ...p.academicRules, semestersPerYear: Number(e.target.value) || 2 },
                 }))
               }
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-            >
-              <option value="dashboard">Tableau de bord</option>
-              <option value="schedule">Emploi du temps</option>
-              <option value="sessions">Séances de cours</option>
-              <option value="activities">Évaluations & Travaux</option>
-              <option value="revisions">Planificateur révisions</option>
-            </select>
+              className={`w-full ${lkInputClass} font-mono-nums`}
+            />
           </div>
-        </Panel>
-
-        <Panel className="space-y-4">
-          <h2 className="text-base font-semibold">Règles universitaires configurables</h2>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs text-slate-500 mb-1">Semestres / an</label>
-              <input
-                type="number"
-                min={1}
-                max={4}
-                value={rules.semestersPerYear}
-                onChange={(e) =>
-                  updateSettings((p) => ({
-                    ...p,
-                    academicRules: { ...p.academicRules, semestersPerYear: Number(e.target.value) || 2 },
-                  }))
-                }
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-500 mb-1">Crédits / année</label>
-              <input
-                type="number"
-                min={10}
-                value={rules.creditsPerYear}
-                onChange={(e) =>
-                  updateSettings((p) => ({
-                    ...p,
-                    academicRules: { ...p.academicRules, creditsPerYear: Number(e.target.value) || 60 },
-                  }))
-                }
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-500 mb-1">Seuil de passage annuel (crédits)</label>
-              <input
-                type="number"
-                min={1}
-                value={rules.passingCreditsThreshold}
-                onChange={(e) =>
-                  updateSettings((p) => ({
-                    ...p,
-                    academicRules: {
-                      ...p.academicRules,
-                      passingCreditsThreshold: Number(e.target.value) || 45,
-                    },
-                  }))
-                }
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-500 mb-1">Barème maximal des notes</label>
-              <input
-                type="number"
-                min={5}
-                value={rules.gradeScaleMax}
-                onChange={(e) =>
-                  updateSettings((p) => ({
-                    ...p,
-                    academicRules: { ...p.academicRules, gradeScaleMax: Number(e.target.value) || 20 },
-                  }))
-                }
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs text-slate-500 mb-1">Compensation</label>
-              <select
-                value={rules.compensationMode}
-                onChange={(e) =>
-                  updateSettings((p) => ({
-                    ...p,
-                    academicRules: {
-                      ...p.academicRules,
-                      compensationMode: e.target.value as AppSettings['academicRules']['compensationMode'],
-                    },
-                  }))
-                }
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-              >
-                <option value="none">Aucune compensation</option>
-                <option value="within_ue">Au sein de l’UE</option>
-                <option value="within_semester">Au sein du semestre</option>
-                <option value="annual">Annuelle</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs text-slate-500 mb-1">Calcul après rattrapage</label>
-              <select
-                value={rules.retakeReplacesOriginal}
-                onChange={(e) =>
-                  updateSettings((p) => ({
-                    ...p,
-                    academicRules: {
-                      ...p.academicRules,
-                      retakeReplacesOriginal: e.target.value as 'best' | 'latest' | 'average',
-                    },
-                  }))
-                }
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-              >
-                <option value="best">Meilleure note conservée</option>
-                <option value="latest">Note de rattrapage remplace</option>
-                <option value="average">Moyenne des deux sessions</option>
-              </select>
-            </div>
-          </div>
-        </Panel>
-
-        <Panel className="space-y-3">
-          <h2 className="text-base font-semibold">Notifications par catégorie & Stockage</h2>
-          <div className="grid grid-cols-2 gap-2">
-            {(Object.keys(db.settings.notificationsByCategory) as NotificationCategory[]).map((cat) => (
-              <label key={cat} className="flex items-center gap-2 text-sm cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={db.settings.notificationsByCategory[cat]}
-                  onChange={(e) =>
-                    updateSettings((p) => ({
-                      ...p,
-                      notificationsByCategory: {
-                        ...p.notificationsByCategory,
-                        [cat]: e.target.checked,
-                      },
-                    }))
-                  }
-                />
-                <span className="capitalize">{cat}</span>
-              </label>
-            ))}
-          </div>
-
-          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400 space-y-1">
-            <div>Moteur local : {storageBackend} ({storageInfo?.backendLabel || 'actif'})</div>
-            <div>
-              Plateforme détectée : {capabilities?.platform || 'web'} (
-              {capabilities?.isNativeCapacitor ? 'Capacitor natif Android' : 'Navigateur Web / PWA'})
-            </div>
-            {storageInfo?.usedBytes !== null && storageInfo?.usedBytes !== undefined && (
-              <div className="font-mono-nums">
-                Stockage utilisé : {(storageInfo.usedBytes / (1024 * 1024)).toFixed(2)} Mo
-              </div>
-            )}
-          </div>
-        </Panel>
-
-        <Panel className="space-y-3">
-          <div className="flex items-center gap-2">
-            <Smartphone className="w-4 h-4" />
-            <h2 className="text-base font-semibold">APK Android & Mises à jour manuelles</h2>
-          </div>
-          <div className="text-xs text-slate-600 dark:text-slate-400 space-y-1">
-            <div>
-              Version installée : <span className="font-mono-nums font-semibold">{db.settings.updates.currentVersion}</span>
-            </div>
-            <div>ID Capacitor : <span className="font-mono">com.lk.universityos</span></div>
-            <div>
-              Politique : mises à jour manuelles uniquement — conservation intégrale des données IndexedDB/SQLite lors de la réinstallation.
-            </div>
-          </div>
-
           <div>
-            <label className="block text-xs text-slate-500 mb-1">
-              URL du manifeste de versions APK (JSON)
+            <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1.5">Crédits / année</label>
+            <input
+              type="number"
+              min={10}
+              value={rules.creditsPerYear}
+              onChange={(e) =>
+                updateSettings((p) => ({
+                  ...p,
+                  academicRules: { ...p.academicRules, creditsPerYear: Number(e.target.value) || 60 },
+                }))
+              }
+              className={`w-full ${lkInputClass} font-mono-nums`}
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1.5">Seuil annuel</label>
+            <input
+              type="number"
+              min={1}
+              value={rules.passingCreditsThreshold}
+              onChange={(e) =>
+                updateSettings((p) => ({
+                  ...p,
+                  academicRules: {
+                    ...p.academicRules,
+                    passingCreditsThreshold: Number(e.target.value) || 45,
+                  },
+                }))
+              }
+              className={`w-full ${lkInputClass} font-mono-nums`}
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1.5">Barème max.</label>
+            <input
+              type="number"
+              min={5}
+              value={rules.gradeScaleMax}
+              onChange={(e) =>
+                updateSettings((p) => ({
+                  ...p,
+                  academicRules: { ...p.academicRules, gradeScaleMax: Number(e.target.value) || 20 },
+                }))
+              }
+              className={`w-full ${lkInputClass} font-mono-nums`}
+            />
+          </div>
+        </div>
+
+        <div className="px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex-1 min-w-0 text-sm font-medium text-slate-900 dark:text-slate-100">
+            Mode de compensation
+          </div>
+          <select
+            value={rules.compensationMode}
+            onChange={(e) =>
+              updateSettings((p) => ({
+                ...p,
+                academicRules: {
+                  ...p.academicRules,
+                  compensationMode: e.target.value as AppSettings['academicRules']['compensationMode'],
+                },
+              }))
+            }
+            className={`sm:w-64 shrink-0 ${lkSelectClass}`}
+          >
+            <option value="none">Aucune compensation</option>
+            <option value="within_ue">Au sein de l’UE</option>
+            <option value="within_semester">Au sein du semestre</option>
+            <option value="annual">Annuelle</option>
+          </select>
+        </div>
+
+        <div className="px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex-1 min-w-0 text-sm font-medium text-slate-900 dark:text-slate-100">
+            Calcul après rattrapage
+          </div>
+          <select
+            value={rules.retakeReplacesOriginal}
+            onChange={(e) =>
+              updateSettings((p) => ({
+                ...p,
+                academicRules: {
+                  ...p.academicRules,
+                  retakeReplacesOriginal: e.target.value as 'best' | 'latest' | 'average',
+                },
+              }))
+            }
+            className={`sm:w-64 shrink-0 ${lkSelectClass}`}
+          >
+            <option value="best">Meilleure note conservée</option>
+            <option value="latest">Note de rattrapage remplace</option>
+            <option value="average">Moyenne des deux sessions</option>
+          </select>
+        </div>
+      </GlassGroup>
+
+      {/* Notifications & Storage */}
+      <GlassGroup title="Notifications & Stockage local">
+        <div className="px-5 sm:px-6 py-4 grid grid-cols-2 sm:grid-cols-3 gap-3">
+          {(Object.keys(db.settings.notificationsByCategory) as NotificationCategory[]).map((cat) => (
+            <label key={cat} className="flex items-center gap-2 text-sm cursor-pointer">
+              <input
+                type="checkbox"
+                checked={db.settings.notificationsByCategory[cat]}
+                onChange={(e) =>
+                  updateSettings((p) => ({
+                    ...p,
+                    notificationsByCategory: {
+                      ...p.notificationsByCategory,
+                      [cat]: e.target.checked,
+                    },
+                  }))
+                }
+              />
+              <span className="capitalize">{cat}</span>
             </label>
+          ))}
+        </div>
+        <div className="px-5 sm:px-6 py-4 text-xs text-slate-600 dark:text-slate-400 flex flex-wrap gap-x-4 gap-y-1">
+          <span>Moteur : {storageBackend} ({storageInfo?.backendLabel || 'actif'})</span>
+          <span>
+            Plateforme : {capabilities?.platform || 'web'} (
+            {capabilities?.isNativeCapacitor ? 'Capacitor Android' : 'Web / PWA'})
+          </span>
+          {storageInfo?.usedBytes !== null && storageInfo?.usedBytes !== undefined && (
+            <span className="font-mono-nums">
+              Utilisé : {(storageInfo.usedBytes / (1024 * 1024)).toFixed(2)} Mo
+            </span>
+          )}
+        </div>
+      </GlassGroup>
+
+      {/* Android APK Updates */}
+      <GlassGroup title="APK Android & Mises à jour manuelles">
+        <div className="px-5 sm:px-6 py-4 space-y-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+            <Smartphone className="w-4 h-4 shrink-0" />
+            <span>
+              Version <strong className="font-mono-nums">{db.settings.updates.currentVersion}</strong> · ID{' '}
+              <span className="font-mono">com.lk.universityos</span> · Conservation intégrale des données
+            </span>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2.5">
             <input
               value={db.settings.updates.manifestUrl}
               onChange={(e) =>
@@ -642,37 +659,31 @@ export function SettingsView() {
                 }))
               }
               placeholder="https://votre-domaine/releases/lk-university-os.json"
-              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+              className={`flex-1 ${lkInputClass} text-xs`}
             />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
             <SecondaryButton onClick={handleCheckApkUpdate} disabled={checkingUpdate}>
               <RefreshCw className="w-3.5 h-3.5" />
-              <span>{checkingUpdate ? 'Vérification...' : 'Vérifier manuellement'}</span>
+              <span>{checkingUpdate ? 'Vérification...' : 'Vérifier'}</span>
             </SecondaryButton>
-
             {db.settings.updates.apkDownloadUrl && (
               <a
                 href={db.settings.updates.apkDownloadUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-white rounded-lg"
-                style={{ backgroundColor: 'var(--lk-accent)' }}
+                className="lk-btn-primary inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium rounded-2xl whitespace-nowrap shrink-0"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>Télécharger l’APK ({db.settings.updates.availableVersion})</span>
+                <span>Télécharger ({db.settings.updates.availableVersion})</span>
               </a>
             )}
           </div>
-
           {db.settings.updates.releaseNotes && (
-            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 text-xs">
+            <p className="text-xs text-slate-600 dark:text-slate-400 pt-2 lk-hairline-t">
               <strong>Nouveautés :</strong> {db.settings.updates.releaseNotes}
-            </div>
+            </p>
           )}
-        </Panel>
-      </div>
+        </div>
+      </GlassGroup>
     </div>
   );
 }
@@ -699,10 +710,11 @@ export function SecurityView() {
   };
 
   return (
-    <div>
+    <div className="max-w-3xl mx-auto space-y-6">
       <SectionHeader
+        kicker="Protection"
         title="Centre de sécurité"
-        subtitle="Protégez vos données académiques par code PIN local, verrouillage automatique et contrôle des capacités matérielles."
+        subtitle="Verrouillage local par code PIN haché, délai d’inactivité et détection biométrique matérielle."
         action={
           db.settings.security.pinEnabled ? (
             <PrimaryButton onClick={lockNow}>
@@ -713,23 +725,22 @@ export function SecurityView() {
         }
       />
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <Panel className="space-y-4">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-5 h-5 text-emerald-600" />
-            <h2 className="text-base font-semibold">
-              Verrouillage par code PIN ({db.settings.security.pinEnabled ? 'Activé' : 'Désactivé'})
-            </h2>
+      <GlassGroup
+        title={`Code PIN local (${db.settings.security.pinEnabled ? 'Activé' : 'Désactivé'})`}
+      >
+        <form onSubmit={handleSetPin} className="px-5 sm:px-6 py-5 space-y-3.5">
+          <div className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-400">
+            <ShieldCheck className="w-4 h-4" />
+            <span>Hachage SHA-256 salé stocké localement sur l’appareil.</span>
           </div>
-
-          <form onSubmit={handleSetPin} className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <input
               type="password"
               inputMode="numeric"
               value={pin1}
               onChange={(e) => setPin1(e.target.value)}
               placeholder="Nouveau code PIN (min. 4 chiffres)"
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+              className={lkInputClass}
             />
             <input
               type="password"
@@ -737,62 +748,63 @@ export function SecurityView() {
               value={pin2}
               onChange={(e) => setPin2(e.target.value)}
               placeholder="Confirmer le code PIN"
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+              className={lkInputClass}
             />
-            <div className="flex gap-2">
-              <PrimaryButton type="submit">
-                {db.settings.security.pinEnabled ? 'Mettre à jour le PIN' : 'Activer le PIN'}
-              </PrimaryButton>
-              {db.settings.security.pinEnabled && (
-                <SecondaryButton
-                  onClick={() => {
-                    configurePin(null);
-                    notifyFeedback('info', 'Verrouillage par code PIN désactivé.');
-                  }}
-                >
-                  Désactiver
-                </SecondaryButton>
-              )}
-            </div>
-          </form>
-        </Panel>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <PrimaryButton type="submit">
+              {db.settings.security.pinEnabled ? 'Mettre à jour le PIN' : 'Activer le PIN'}
+            </PrimaryButton>
+            {db.settings.security.pinEnabled && (
+              <SecondaryButton
+                onClick={() => {
+                  configurePin(null);
+                  notifyFeedback('info', 'Verrouillage par code PIN désactivé.');
+                }}
+              >
+                Désactiver
+              </SecondaryButton>
+            )}
+          </div>
+        </form>
+      </GlassGroup>
 
-        <Panel className="space-y-4">
-          <h2 className="text-base font-semibold">Verrouillage automatique & Biométrie</h2>
+      <GlassGroup title="Verrouillage automatique & Biométrie">
+        <div className="px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <label className="block text-xs text-slate-500 mb-1">
-              Verrouiller après inactivité (minutes, 0 = désactivé)
-            </label>
-            <input
-              type="number"
-              min={0}
-              max={120}
-              value={db.settings.security.autoLockMinutes}
-              onChange={(e) =>
-                updateSettings((p) => ({
-                  ...p,
-                  security: { ...p.security, autoLockMinutes: Number(e.target.value) || 0 },
-                }))
-              }
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-            />
-          </div>
-
-          <div className="text-xs text-slate-600 dark:text-slate-400 space-y-1.5 pt-2 border-t border-slate-200 dark:border-slate-800">
-            <div>
-              Authentification biométrique appareil :{' '}
-              <strong>
-                {capabilities?.biometryHardwareCheck === 'webauthn_available'
-                  ? 'Détectée (WebAuthn / Android Biometric)'
-                  : capabilities?.biometryHardwareCheck === 'capacitor_plugin_required'
-                  ? 'Plugin Capacitor BiometricAuth requis sur build APK'
-                  : 'Non détectée sur ce navigateur'}
-              </strong>
+            <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+              Inactivité avant verrouillage
             </div>
-            <div>Aucune clé secrète ou mot de passe n’est stocké en clair dans le code client.</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">Minutes (0 = désactivé)</div>
           </div>
-        </Panel>
-      </div>
+          <input
+            type="number"
+            min={0}
+            max={120}
+            value={db.settings.security.autoLockMinutes}
+            onChange={(e) =>
+              updateSettings((p) => ({
+                ...p,
+                security: { ...p.security, autoLockMinutes: Number(e.target.value) || 0 },
+              }))
+            }
+            className={`sm:w-28 ${lkInputClass} font-mono-nums`}
+          />
+        </div>
+        <div className="px-5 sm:px-6 py-4 text-xs text-slate-600 dark:text-slate-400 space-y-1">
+          <div>
+            Biométrie appareil :{' '}
+            <strong className="text-slate-800 dark:text-slate-200">
+              {capabilities?.biometryHardwareCheck === 'webauthn_available'
+                ? 'Détectée (WebAuthn / Android Biometric)'
+                : capabilities?.biometryHardwareCheck === 'capacitor_plugin_required'
+                ? 'Plugin Capacitor BiometricAuth requis sur build APK'
+                : 'Non détectée sur ce navigateur'}
+            </strong>
+          </div>
+          <div>Aucune clé secrète ou mot de passe n’est stocké en clair dans le code client.</div>
+        </div>
+      </GlassGroup>
     </div>
   );
 }
@@ -852,128 +864,118 @@ export function BackupAndSyncView() {
   const conflictsCount = db.syncQueue.filter((q) => q.status === 'conflict').length;
 
   return (
-    <div>
+    <div className="max-w-4xl mx-auto space-y-6">
       <SectionHeader
-        title="Sauvegarde, Restauration & Synchronisation Cloudflare"
-        subtitle="Exportez vos données localement à tout moment et configurez la synchronisation multi-appareils Android ↔ Windows via Cloudflare Workers, D1, R2 et KV."
+        kicker="Données & Cloud"
+        title="Sauvegarde & Sync"
+        subtitle="Export JSON vérifié localement et synchronisation optionnelle multi-appareils via Cloudflare Workers, D1, R2 et KV."
       />
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-        <Panel className="space-y-4">
-          <h2 className="text-base font-semibold">Sauvegarde & Restauration locale</h2>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
-            Exporte l’intégralité de vos années, notes, séances, documents, flashcards et paramètres dans un fichier JSON vérifié par somme de contrôle.
-          </p>
-          <div className="flex flex-wrap gap-3">
-            <PrimaryButton onClick={handleExport}>
-              <Download className="w-4 h-4" />
-              <span>Exporter la sauvegarde (.json)</span>
-            </PrimaryButton>
-            <label className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
-              <Upload className="w-4 h-4" />
-              <span>Restaurer une sauvegarde</span>
-              <input type="file" accept="application/json,.json" onChange={handleImport} className="hidden" />
-            </label>
-          </div>
-          <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
-            {!confirmReset ? (
-              <SecondaryButton onClick={() => setConfirmReset(true)} className="text-xs">
-                Réinitialiser à une base vierge
+      <GlassGroup
+        title="Sauvegarde locale"
+        description="Toutes vos années, notes, séances, documents, flashcards et paramètres dans un fichier JSON vérifié."
+      >
+        <div className="px-5 sm:px-6 py-5 flex flex-wrap items-center gap-3">
+          <PrimaryButton onClick={handleExport}>
+            <Download className="w-4 h-4" />
+            <span>Exporter (.json)</span>
+          </PrimaryButton>
+          <label className="lk-btn-secondary inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-2xl cursor-pointer">
+            <Upload className="w-4 h-4" />
+            <span>Restaurer une sauvegarde</span>
+            <input type="file" accept="application/json,.json" onChange={handleImport} className="hidden" />
+          </label>
+        </div>
+
+        <div className="px-5 sm:px-6 py-4">
+          {!confirmReset ? (
+            <SecondaryButton onClick={() => setConfirmReset(true)} className="text-xs">
+              Réinitialiser à une base vierge
+            </SecondaryButton>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="text-xs text-rose-700 dark:text-rose-400">
+                Confirmer la suppression de toutes les données locales ?
+              </span>
+              <SecondaryButton
+                onClick={() => {
+                  resetToEmptyDatabase();
+                  setConfirmReset(false);
+                }}
+                className="text-xs text-rose-700 dark:text-rose-400"
+              >
+                Oui, vider la base
               </SecondaryButton>
-            ) : (
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs text-rose-700 dark:text-rose-400">
-                  Confirmer la suppression de toutes les données locales ?
-                </span>
-                <SecondaryButton
-                  onClick={() => {
-                    resetToEmptyDatabase();
-                    setConfirmReset(false);
-                  }}
-                  className="text-xs text-rose-700 dark:text-rose-400"
-                >
-                  Oui, vider la base
-                </SecondaryButton>
-                <SecondaryButton onClick={() => setConfirmReset(false)} className="text-xs">
-                  Annuler
-                </SecondaryButton>
-              </div>
-            )}
-          </div>
-        </Panel>
-
-        <Panel className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Cloud className="w-4 h-4" />
-              <h2 className="text-base font-semibold">Adaptateur Cloudflare (D1 / R2 / KV)</h2>
+              <SecondaryButton onClick={() => setConfirmReset(false)} className="text-xs">
+                Annuler
+              </SecondaryButton>
             </div>
-            <span className="text-xs text-slate-500">
-              {isOnline ? 'Réseau disponible' : 'Hors ligne'} · File : {db.syncQueue.length}
-            </span>
-          </div>
+          )}
+        </div>
+      </GlassGroup>
 
-          <div className="text-xs text-slate-600 dark:text-slate-400">
-            Statut :{' '}
-            <strong>
-              {db.settings.sync.workerUrl.trim()
-                ? 'Endpoint Cloudflare configuré'
-                : 'Mode local autonome (Cloudflare non configuré)'}
-            </strong>
+      <GlassGroup
+        title="Synchronisation Cloudflare (D1 / R2 / KV)"
+        description={`${isOnline ? 'Réseau disponible' : 'Hors ligne'} · ${
+          db.settings.sync.workerUrl.trim()
+            ? 'Endpoint configuré'
+            : 'Mode local autonome'
+        }`}
+      >
+        <div className="px-5 sm:px-6 py-5 space-y-3">
+          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <Cloud className="w-4 h-4" />
+            <span>File hors ligne : {db.syncQueue.length} opération(s)</span>
           </div>
-
-          <div className="space-y-2.5">
+          <input
+            value={db.settings.sync.workerUrl}
+            onChange={(e) =>
+              updateSettings((p) => ({
+                ...p,
+                sync: { ...p.sync, workerUrl: e.target.value },
+              }))
+            }
+            placeholder="URL du Worker (ex. https://lk-university-os-sync.votre-compte.workers.dev)"
+            className={`w-full ${lkInputClass} text-xs`}
+          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <input
-              value={db.settings.sync.workerUrl}
+              value={db.settings.sync.namespace}
               onChange={(e) =>
                 updateSettings((p) => ({
                   ...p,
-                  sync: { ...p.sync, workerUrl: e.target.value },
+                  sync: { ...p.sync, namespace: e.target.value },
                 }))
               }
-              placeholder="URL du Worker (ex. https://lk-university-os-sync.votre-compte.workers.dev)"
-              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+              placeholder="Espace (namespace)"
+              className={`${lkInputClass} text-xs`}
             />
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                value={db.settings.sync.namespace}
-                onChange={(e) =>
-                  updateSettings((p) => ({
-                    ...p,
-                    sync: { ...p.sync, namespace: e.target.value },
-                  }))
-                }
-                placeholder="Espace (namespace)"
-                className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-              />
-              <select
-                value={db.settings.sync.conflictStrategy}
-                onChange={(e) =>
-                  updateSettings((p) => ({
-                    ...p,
-                    sync: {
-                      ...p.sync,
-                      conflictStrategy: e.target.value as 'ask' | 'prefer_local' | 'prefer_remote',
-                    },
-                  }))
-                }
-                className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-              >
-                <option value="ask">Demander en cas de conflit</option>
-                <option value="prefer_local">Priorité appareil local</option>
-                <option value="prefer_remote">Priorité cloud distant</option>
-              </select>
-            </div>
-            <input
-              type="password"
-              value={bearerToken}
-              onChange={(e) => setBearerToken(e.target.value)}
-              placeholder="Jeton Bearer SYNC_BEARER_TOKEN (session uniquement)"
-              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-            />
+            <select
+              value={db.settings.sync.conflictStrategy}
+              onChange={(e) =>
+                updateSettings((p) => ({
+                  ...p,
+                  sync: {
+                    ...p.sync,
+                    conflictStrategy: e.target.value as 'ask' | 'prefer_local' | 'prefer_remote',
+                  },
+                }))
+              }
+              className={`${lkSelectClass} text-xs`}
+            >
+              <option value="ask">Demander en cas de conflit</option>
+              <option value="prefer_local">Priorité appareil local</option>
+              <option value="prefer_remote">Priorité cloud distant</option>
+            </select>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="password"
+            value={bearerToken}
+            onChange={(e) => setBearerToken(e.target.value)}
+            placeholder="Jeton Bearer SYNC_BEARER_TOKEN (session uniquement)"
+            className={`w-full ${lkInputClass} text-xs`}
+          />
+          <div className="flex flex-wrap items-center gap-2 pt-1">
             <PrimaryButton onClick={handleSync} disabled={syncing}>
               <RefreshCw className="w-4 h-4" />
               <span>{syncing ? 'Synchronisation...' : 'Synchroniser maintenant'}</span>
@@ -981,7 +983,7 @@ export function BackupAndSyncView() {
             {conflictsCount > 0 && (
               <>
                 <SecondaryButton onClick={() => resolveAllSyncConflicts('keep_local')}>
-                  Résoudre : garder local
+                  Garder local
                 </SecondaryButton>
                 <SecondaryButton onClick={() => resolveAllSyncConflicts('discard_queue')}>
                   Vider la file
@@ -989,49 +991,43 @@ export function BackupAndSyncView() {
               </>
             )}
           </div>
-        </Panel>
-      </div>
+        </div>
+      </GlassGroup>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <Panel>
-          <h2 className="text-base font-semibold mb-3">
-            File d’attente hors ligne ({db.syncQueue.length})
-          </h2>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <GlassGroup title={`File hors ligne (${db.syncQueue.length})`}>
           {db.syncQueue.length === 0 ? (
-            <p className="text-sm text-slate-500">Aucune opération en attente d’envoi.</p>
+            <div className="px-5 py-4 text-sm text-slate-500 dark:text-slate-400">
+              Aucune opération en attente d’envoi.
+            </div>
           ) : (
-            <ul className="divide-y divide-slate-100 dark:divide-slate-800 max-h-64 overflow-y-auto">
-              {db.syncQueue.map((item) => (
-                <li key={item.id} className="py-2 flex items-center justify-between text-xs">
-                  <span>
-                    {item.operation} · {item.entityType} ({item.entityId})
-                  </span>
-                  <span className="font-mono-nums text-slate-500">{item.status}</span>
-                </li>
-              ))}
-            </ul>
+            db.syncQueue.map((item) => (
+              <div key={item.id} className="px-5 py-2.5 flex items-center justify-between text-xs">
+                <span>
+                  {item.operation} · {item.entityType} ({item.entityId})
+                </span>
+                <span className="font-mono-nums text-slate-500">{item.status}</span>
+              </div>
+            ))
           )}
-        </Panel>
+        </GlassGroup>
 
-        <Panel>
-          <h2 className="text-base font-semibold mb-3">
-            Historique de synchronisation ({db.syncHistory.length})
-          </h2>
+        <GlassGroup title={`Historique sync (${db.syncHistory.length})`}>
           {db.syncHistory.length === 0 ? (
-            <p className="text-sm text-slate-500">Aucune synchronisation exécutée.</p>
+            <div className="px-5 py-4 text-sm text-slate-500 dark:text-slate-400">
+              Aucune synchronisation exécutée.
+            </div>
           ) : (
-            <ul className="divide-y divide-slate-100 dark:divide-slate-800 max-h-64 overflow-y-auto">
-              {db.syncHistory.map((h) => (
-                <li key={h.id} className="py-2 flex items-center justify-between gap-2 text-xs">
-                  <span>{h.message}</span>
-                  <span className="font-mono-nums text-slate-500 shrink-0">
-                    {h.status} · {h.timestamp.slice(11, 19)}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            db.syncHistory.map((h) => (
+              <div key={h.id} className="px-5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                <span className="truncate">{h.message}</span>
+                <span className="font-mono-nums text-slate-500 shrink-0">
+                  {h.status} · {h.timestamp.slice(11, 19)}
+                </span>
+              </div>
+            ))
           )}
-        </Panel>
+        </GlassGroup>
       </div>
     </div>
   );

@@ -9,10 +9,11 @@ import {
 import { useUniversity } from '../state/UniversityContext';
 import {
   EmptyState,
-  Panel,
+  GlassGroup,
   PrimaryButton,
   SecondaryButton,
   SectionHeader,
+  SegmentedControl,
 } from '../components/ui/SharedPrimitives';
 
 export function SearchView() {
@@ -22,71 +23,73 @@ export function SearchView() {
   const hits = useMemo(() => runGlobalSearch(db, query), [db, query]);
 
   return (
-    <div>
-      <SectionHeader
-        title="Recherche globale"
-        subtitle="Retrouvez instantanément une matière, un chapitre, un professeur, une séance, une évaluation, un document ou une flashcard."
-      />
+    <div className="max-w-3xl mx-auto space-y-6 pt-2">
+      <div className="text-center mb-6">
+        <div className="text-xs font-medium tracking-wide mb-1.5" style={{ color: 'var(--lk-accent-text)' }}>
+          Spotlight local
+        </div>
+        <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-slate-50">
+          Recherche globale
+        </h1>
+        <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
+          Explorez instantanément vos matières, chapitres, professeurs, séances, documents et flashcards.
+        </p>
+      </div>
 
-      <Panel className="mb-6">
+      <div className="lk-glass-elevated rounded-full px-5 py-3 flex items-center gap-3">
+        <Search className="w-5 h-5 shrink-0" style={{ color: 'var(--lk-accent-text)' }} />
         <label htmlFor="global-search-input" className="sr-only">
           Rechercher dans LK University OS
         </label>
-        <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            id="global-search-input"
-            autoFocus
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Tapez un mot-clé (matière, chapitre, professeur, séance, document...)"
-            className="w-full pl-10 pr-4 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-          />
-        </div>
-      </Panel>
+        <input
+          id="global-search-input"
+          autoFocus
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Rechercher un cours, un professeur, une évaluation, un fichier..."
+          className="w-full bg-transparent text-base text-slate-900 dark:text-slate-50 placeholder:text-slate-400 focus:outline-none"
+        />
+      </div>
 
       {!query.trim() ? (
-        <EmptyState
-          title="Saisissez un terme de recherche"
-          description="La recherche explore l’ensemble de vos données locales hors ligne."
-        />
+        <p className="text-center text-sm text-slate-500 dark:text-slate-400 pt-4">
+          Tapez un mot-clé pour filtrer l’ensemble de vos données locales hors ligne.
+        </p>
       ) : hits.length === 0 ? (
         <EmptyState
           title="Aucun résultat trouvé"
           description={`Aucun élément ne correspond à « ${query} ».`}
         />
       ) : (
-        <Panel>
-          <h2 className="text-sm font-semibold text-slate-500 mb-3">
-            {hits.length} résultat(s)
-          </h2>
-          <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-            {hits.map((hit) => (
-              <li key={hit.id} className="py-3 flex items-center justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                    {hit.title}
-                  </div>
-                  <div className="text-xs text-slate-500 truncate">
-                    {hit.category} · {hit.subtitle}
-                  </div>
+        <GlassGroup title={`${hits.length} résultat(s)`}>
+          {hits.map((hit) => (
+            <div
+              key={hit.id}
+              className="px-5 py-3.5 flex items-center justify-between gap-4 lk-glass-hover"
+            >
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                  {hit.title}
                 </div>
-                <SecondaryButton
-                  className="text-xs py-1.5 px-3 shrink-0"
-                  onClick={() => {
-                    if (hit.module === 'documents') {
-                      openDocumentInViewer(hit.targetId);
-                    } else {
-                      setActiveModule(hit.module);
-                    }
-                  }}
-                >
-                  Ouvrir
-                </SecondaryButton>
-              </li>
-            ))}
-          </ul>
-        </Panel>
+                <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                  {hit.category} · {hit.subtitle}
+                </div>
+              </div>
+              <SecondaryButton
+                className="text-xs py-1.5 px-3 shrink-0"
+                onClick={() => {
+                  if (hit.module === 'documents') {
+                    openDocumentInViewer(hit.targetId);
+                  } else {
+                    setActiveModule(hit.module);
+                  }
+                }}
+              >
+                Ouvrir
+              </SecondaryButton>
+            </div>
+          ))}
+        </GlassGroup>
       )}
     </div>
   );
@@ -97,7 +100,7 @@ const CAT_LABELS: Record<NotificationCategory, string> = {
   cours: 'Cours',
   revision: 'Révisions',
   rattrapage: 'Rattrapages',
-  sync: 'Synchronisation',
+  sync: 'Sync',
   systeme: 'Système',
 };
 
@@ -133,13 +136,22 @@ export function NotificationsView() {
     }
   };
 
+  const options: { value: 'all' | NotificationCategory; label: string; count?: number }[] = [
+    { value: 'all', label: 'Toutes', count: db.notifications.length },
+    ...(Object.keys(CAT_LABELS) as NotificationCategory[]).map((cat) => ({
+      value: cat,
+      label: CAT_LABELS[cat],
+    })),
+  ];
+
   return (
-    <div>
+    <div className="space-y-6">
       <SectionHeader
-        title="Centre de notifications"
+        kicker="Alertes"
+        title="Notifications"
         subtitle="Alertes sur les reports d’échéances, rattrapages, révisions et synchronisations."
         action={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <SecondaryButton onClick={handleEnableSystemNotifications}>
               <BellRing className="w-4 h-4" />
               <span>Permissions ({permState})</span>
@@ -152,33 +164,12 @@ export function NotificationsView() {
         }
       />
 
-      <div className="flex flex-wrap gap-1.5 mb-5">
-        <button
-          type="button"
-          onClick={() => setCategoryFilter('all')}
-          className={`px-3 py-1.5 text-xs font-medium rounded-lg cursor-pointer ${
-            categoryFilter === 'all'
-              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800'
-          }`}
-        >
-          Toutes ({db.notifications.length})
-        </button>
-        {(Object.keys(CAT_LABELS) as NotificationCategory[]).map((cat) => (
-          <button
-            key={cat}
-            type="button"
-            onClick={() => setCategoryFilter(cat)}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg cursor-pointer ${
-              categoryFilter === cat
-                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800'
-            }`}
-          >
-            {CAT_LABELS[cat]}
-          </button>
-        ))}
-      </div>
+      <SegmentedControl
+        ariaLabel="Filtrer les notifications par catégorie"
+        options={options}
+        value={categoryFilter}
+        onChange={setCategoryFilter}
+      />
 
       {visible.length === 0 ? (
         <EmptyState
@@ -186,58 +177,62 @@ export function NotificationsView() {
           description="Vos alertes académiques apparaîtront ici."
         />
       ) : (
-        <div className="space-y-3">
+        <GlassGroup>
           {visible.map((notif) => (
-            <Panel key={notif.id}>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3
-                      className={`text-sm ${
-                        notif.read ? 'font-medium text-slate-600 dark:text-slate-400' : 'font-semibold'
-                      }`}
-                    >
-                      {notif.title}
-                    </h3>
-                    {!notif.read && (
-                      <span className="text-xs font-semibold text-blue-700 dark:text-blue-400">
-                        · Non lue
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-                    {notif.message}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-400 font-mono-nums">
-                    {CAT_LABELS[notif.category]} · {notif.createdAt.slice(0, 16).replace('T', ' ')}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  {notif.targetModule && (
-                    <SecondaryButton
-                      className="text-xs py-1.5 px-2.5"
-                      onClick={() => {
-                        markNotificationRead(notif.id);
-                        setActiveModule(notif.targetModule!);
-                      }}
-                    >
-                      Voir le module
-                    </SecondaryButton>
-                  )}
+            <div
+              key={notif.id}
+              className="px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 lk-glass-hover"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
                   {!notif.read && (
-                    <SecondaryButton
-                      className="text-xs py-1.5 px-2.5"
-                      onClick={() => markNotificationRead(notif.id)}
-                    >
-                      Marquer lu
-                    </SecondaryButton>
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: 'var(--lk-accent)' }}
+                    />
                   )}
+                  <h3
+                    className={`text-sm truncate ${
+                      notif.read
+                        ? 'font-medium text-slate-600 dark:text-slate-400'
+                        : 'font-semibold text-slate-900 dark:text-slate-100'
+                    }`}
+                  >
+                    {notif.title}
+                  </h3>
                 </div>
+                <p className="mt-1 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {notif.message}
+                </p>
+                <p className="mt-1 text-xs text-slate-400 font-mono-nums">
+                  {CAT_LABELS[notif.category]} · {notif.createdAt.slice(0, 16).replace('T', ' ')}
+                </p>
               </div>
-            </Panel>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {notif.targetModule && (
+                  <SecondaryButton
+                    className="text-xs py-1.5 px-3"
+                    onClick={() => {
+                      markNotificationRead(notif.id);
+                      setActiveModule(notif.targetModule!);
+                    }}
+                  >
+                    Voir
+                  </SecondaryButton>
+                )}
+                {!notif.read && (
+                  <SecondaryButton
+                    className="text-xs py-1.5 px-3"
+                    onClick={() => markNotificationRead(notif.id)}
+                  >
+                    Lu
+                  </SecondaryButton>
+                )}
+              </div>
+            </div>
           ))}
-        </div>
+        </GlassGroup>
       )}
     </div>
   );
