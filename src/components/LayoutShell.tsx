@@ -51,7 +51,7 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
   }, [setActiveModule]);
 
   useEffect(() => {
-    if (!bannerFeedback) return;
+    if (!bannerFeedback || bannerFeedback.type === 'error') return;
     const t = setTimeout(clearBannerFeedback, 4500);
     return () => clearTimeout(t);
   }, [bannerFeedback, clearBannerFeedback]);

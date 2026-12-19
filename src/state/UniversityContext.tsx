@@ -38,14 +38,49 @@ import { generateSmartRevisionPlan } from '../core/revisionPlanner';
 import { verifyPin, hashPin, shouldAutoLock } from '../core/security';
 import { generateUid, lkBus, nowIso } from '../lk-core';
 import { createEmptyDatabase, stripDemoDataIfPresent } from '../services/emptyDatabase';
-import { loadDatabaseFromStorage, saveDatabaseToStorage } from '../services/storage/indexedDbAdapter';
+import {
+  hasPendingStorageWrites,
+  loadDatabaseFromStorage,
+  requestPersistentStorage,
+  saveDatabaseToStorage,
+  saveRollbackSnapshot,
+} from '../services/storage/indexedDbAdapter';
 import { detectPlatformCapabilities, PlatformCapabilities, triggerSystemNotification } from '../services/native/capacitorBridge';
-import { enqueueSyncOperation, runCloudflareSync, SyncExecutionResult } from '../services/sync/syncEngine';
+import {
+  CloudStatusResponse,
+  CloudUser,
+  fetchCloudStatus,
+  loginCloudAccount,
+  logoutCloudAccount,
+  registerCloudAccount,
+} from '../services/sync/cloudClient';
+import {
+  createDebouncedBatchScheduler,
+  enqueueSyncOperation,
+  mergeQueueAfterSync,
+  runCloudflareSync,
+  SyncExecutionResult,
+} from '../services/sync/syncEngine';
+
+export interface CloudSessionState {
+  isAuthenticated: boolean;
+  user: CloudUser | null;
+  expiresAt: string | null;
+  isSyncing: boolean;
+  autoSyncScheduled: boolean;
+  statusSummary: CloudStatusResponse | null;
+  lastError: string | null;
+  statusCheckedAt: string | null;
+}
 
 interface UniversityContextValue {
   db: UniversityDatabase;
   loaded: boolean;
   storageBackend: string;
+  storageError: string | null;
+  storagePersisted: boolean | null;
+  storageLastSavedAt: string | null;
+  requestStoragePersistenceNow: () => Promise<boolean>;
   activeModule: ModuleId;
   setActiveModule: (module: ModuleId) => void;
   activeYearId: string;
@@ -128,10 +163,15 @@ interface UniversityContextValue {
   // Settings, Security, Backup & Sync
   updateSettings: (updater: (prev: AppSettings) => AppSettings) => void;
   configurePin: (newPin: string | null) => Promise<void>;
-  replaceFullDatabase: (nextDb: UniversityDatabase, reason: string) => void;
-  resetToEmptyDatabase: () => void;
-  triggerSyncNow: (bearerToken?: string) => Promise<SyncExecutionResult>;
+  replaceFullDatabase: (nextDb: UniversityDatabase, reason: string) => Promise<{ ok: boolean; error?: string }>;
+  resetToEmptyDatabase: () => Promise<{ ok: boolean; error?: string }>;
+  triggerSyncNow: () => Promise<SyncExecutionResult>;
   resolveAllSyncConflicts: (choice: 'keep_local' | 'discard_queue') => void;
+  cloudState: CloudSessionState;
+  loginCloud: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  registerCloud: (email: string, password: string, displayName?: string) => Promise<{ ok: boolean; error?: string }>;
+  logoutCloud: () => Promise<void>;
+  refreshCloudStatus: () => Promise<void>;
 }
 
 const UniversityContext = createContext<UniversityContextValue | null>(null);
@@ -140,6 +180,9 @@ export function UniversityProvider({ children }: { children: React.ReactNode }) 
   const [db, setDb] = useState<UniversityDatabase>(() => createEmptyDatabase());
   const [loaded, setLoaded] = useState(false);
   const [storageBackend, setStorageBackend] = useState('initialisation');
+  const [storageError, setStorageError] = useState<string | null>(null);
+  const [storagePersisted, setStoragePersisted] = useState<boolean | null>(null);
+  const [storageLastSavedAt, setStorageLastSavedAt] = useState<string | null>(null);
   const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
   const [activeYearId, setActiveYearId] = useState<string>('');
   const [viewerDocumentId, setViewerDocumentId] = useState<string | null>(null);
@@ -152,7 +195,31 @@ export function UniversityProvider({ children }: { children: React.ReactNode }) 
     type: 'info' | 'success' | 'error';
     text: string;
   } | null>(null);
+  const [cloudState, setCloudState] = useState<CloudSessionState>({
+    isAuthenticated: false,
+    user: null,
+    expiresAt: null,
+    isSyncing: false,
+    autoSyncScheduled: false,
+    statusSummary: null,
+    lastError: null,
+    statusCheckedAt: null,
+  });
   const lastInteractionRef = useRef<string>(nowIso());
+  const latestDbRef = useRef<UniversityDatabase>(db);
+  const storageBlockedRef = useRef(false);
+  const isSyncingRef = useRef(false);
+  // IMPORTANT : le jeton de session reste UNIQUEMENT en mémoire vive (jamais dans localStorage / IndexedDB)
+  const sessionSyncTokenRef = useRef<string | undefined>(undefined);
+  const retryAttemptsRef = useRef(0);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const batchSchedulerRef = useRef<ReturnType<typeof createDebouncedBatchScheduler> | null>(null);
+  const skipNextAutoSaveRef = useRef(false);
+  const pendingPruneMediaRef = useRef(false);
+  const capabilitiesRef = useRef<PlatformCapabilities | null>(null);
+
+  latestDbRef.current = db;
+  capabilitiesRef.current = capabilities;
 
   const notifyFeedback = useCallback((type: 'info' | 'success' | 'error', text: string) => {
     setBannerFeedback({ type, text });
@@ -160,24 +227,74 @@ export function UniversityProvider({ children }: { children: React.ReactNode }) 
 
   const clearBannerFeedback = useCallback(() => setBannerFeedback(null), []);
 
-  // Load persisted IndexedDB state on mount (without creating any fictional seed data)
+  const requestStoragePersistenceNow = useCallback(async () => {
+    const res = await requestPersistentStorage();
+    setStoragePersisted(res.supported ? res.persisted : null);
+    if (res.persisted) {
+      notifyFeedback('success', 'Stockage persistant confirmé par le navigateur.');
+    } else if (res.supported) {
+      notifyFeedback(
+        'info',
+        'Stockage en mode standard (best-effort). Exportez régulièrement une sauvegarde JSON.'
+      );
+    } else {
+      notifyFeedback('info', 'API Storage Persistence non prise en charge sur cet environnement.');
+    }
+    return res.persisted;
+  }, [notifyFeedback]);
+
+  // Load persisted IndexedDB state on mount (never overwrite real data on transient read errors!)
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const [{ db: storedDb, backend }, caps] = await Promise.all([
+      const [loadRes, caps, persistRes] = await Promise.all([
         loadDatabaseFromStorage(),
         detectPlatformCapabilities(),
+        requestPersistentStorage(),
       ]);
       if (!mounted) return;
       setCapabilities(caps);
-      if (storedDb) {
-        const { cleaned, modified } = stripDemoDataIfPresent(storedDb);
+      setStoragePersisted(persistRes.supported ? persistRes.persisted : null);
+
+      if (loadRes.status === 'error') {
+        // CRITICAL: refuse to overwrite potentially intact IndexedDB records with an empty DB!
+        storageBlockedRef.current = true;
+        setStorageBackend('indisponible');
+        setStorageError(loadRes.error || 'Impossible de lire IndexedDB.');
+        notifyFeedback(
+          'error',
+          `Erreur de lecture du stockage local : ${loadRes.error || 'accès bloqué'}. Aucune donnée n’a été écrasée.`
+        );
+        setLoaded(true);
+        return;
+      }
+
+      if (loadRes.status === 'ok' && loadRes.db) {
+        const { cleaned, modified } = stripDemoDataIfPresent(loadRes.db);
         if (modified) {
-          await saveDatabaseToStorage(cleaned);
+          const saveRes = await saveDatabaseToStorage(cleaned);
+          if (!saveRes.ok) {
+            setStorageError(saveRes.error || 'Erreur sauvegarde migration.');
+          } else {
+            setStorageLastSavedAt(saveRes.savedAt || null);
+          }
         }
         if (!mounted) return;
+        skipNextAutoSaveRef.current = true;
         setDb(cleaned);
-        setStorageBackend(backend === 'indexeddb' ? 'IndexedDB' : 'LocalStorage');
+        setStorageBackend(loadRes.backend === 'indexeddb' ? 'IndexedDB v2' : 'LocalStorage (secours)');
+        if (loadRes.backend === 'localstorage') {
+          notifyFeedback(
+            'info',
+            'Données chargées depuis le secours LocalStorage (quota limité à ~5 Mo).'
+          );
+        }
+        if (loadRes.missingMediaIds && loadRes.missingMediaIds.length > 0) {
+          notifyFeedback(
+            'error',
+            `${loadRes.missingMediaIds.length} fichier(s) binaire(s) sont absents du stockage local.`
+          );
+        }
         const activeYr = cleaned.years.find((y) => y.isActive) || cleaned.years[0];
         setActiveYearId(activeYr?.id || '');
         setActiveModule(cleaned.settings.startPage || 'dashboard');
@@ -186,10 +303,18 @@ export function UniversityProvider({ children }: { children: React.ReactNode }) 
         }
       } else {
         const emptyDb = createEmptyDatabase();
-        const savedTo = await saveDatabaseToStorage(emptyDb);
+        const saveRes = await saveDatabaseToStorage(emptyDb);
         if (!mounted) return;
+        skipNextAutoSaveRef.current = true;
         setDb(emptyDb);
-        setStorageBackend(savedTo === 'indexeddb' ? 'IndexedDB' : 'LocalStorage');
+        if (saveRes.ok) {
+          setStorageBackend(saveRes.backend === 'indexeddb' ? 'IndexedDB v2' : 'LocalStorage (secours)');
+          setStorageLastSavedAt(saveRes.savedAt || null);
+        } else {
+          setStorageBackend('indisponible');
+          setStorageError(saveRes.error || 'Échec initialisation stockage.');
+          notifyFeedback('error', saveRes.error || 'Impossible d’initialiser le stockage local.');
+        }
         setActiveYearId('');
       }
       setLoaded(true);
@@ -197,7 +322,7 @@ export function UniversityProvider({ children }: { children: React.ReactNode }) 
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [notifyFeedback]);
 
   // Sync theme & accent CSS tokens to <html>
   useEffect(() => {
@@ -210,22 +335,64 @@ export function UniversityProvider({ children }: { children: React.ReactNode }) 
     root.setAttribute('data-accent', db.settings.accentColor || 'cobalt');
   }, [db.settings.theme, db.settings.accentColor]);
 
-  // Persist to IndexedDB whenever db changes after load
+  // Persist to IndexedDB whenever db changes after load (serialized, error-surfaced)
   useEffect(() => {
-    if (!loaded) return;
-    saveDatabaseToStorage(db).then((backend) => {
-      setStorageBackend(backend === 'indexeddb' ? 'IndexedDB' : 'LocalStorage');
+    if (!loaded || storageBlockedRef.current) return;
+    if (skipNextAutoSaveRef.current) {
+      skipNextAutoSaveRef.current = false;
+      return;
+    }
+    const pruneOrphanMedia = pendingPruneMediaRef.current;
+    pendingPruneMediaRef.current = false;
+    let active = true;
+    saveDatabaseToStorage(db, { pruneOrphanMedia }).then((res) => {
+      if (!active) return;
+      if (res.ok) {
+        setStorageError(null);
+        setStorageBackend(res.backend === 'indexeddb' ? 'IndexedDB v2' : 'LocalStorage (secours)');
+        setStorageLastSavedAt(res.savedAt || null);
+      } else {
+        setStorageError(res.error || 'Erreur d’écriture dans le stockage local.');
+        notifyFeedback('error', res.error || 'Erreur d’enregistrement local.');
+      }
     });
-  }, [db, loaded]);
+    return () => {
+      active = false;
+    };
+  }, [db, loaded, notifyFeedback]);
 
-  // Online/offline listeners & auto-sync on reconnect
+  // Flush latest DB on pagehide / visibilitychange and warn on unload if a write is in flight or failing
   useEffect(() => {
-    const onOnline = () => {
-      setIsOnline(true);
+    const flushNow = () => {
+      if (!loaded || storageBlockedRef.current) return;
+      void saveDatabaseToStorage(latestDbRef.current);
     };
-    const onOffline = () => {
-      setIsOnline(false);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushNow();
+      }
     };
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (hasPendingStorageWrites() || storageError) {
+        flushNow();
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('pagehide', flushNow);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      window.removeEventListener('pagehide', flushNow);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+    };
+  }, [loaded, storageError]);
+
+  // Online/offline listeners (auto-sync logic is wired below after triggerSyncNow is defined)
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     return () => {
@@ -487,6 +654,7 @@ export function UniversityProvider({ children }: { children: React.ReactNode }) 
 
   const restoreFromTrash = useCallback(
     (trashId: string) => {
+      const target = latestDbRef.current.trash.find((t) => t.id === trashId);
       mutateDb(
         (prev) => {
           const item = prev.trash.find((t) => t.id === trashId);
@@ -511,8 +679,10 @@ export function UniversityProvider({ children }: { children: React.ReactNode }) 
           }
           return next;
         },
-        undefined,
-        { entityType: 'trash', entityId: trashId, entityLabel: 'Élément restauré', action: 'restauration', details: 'Restauré depuis la corbeille' }
+        target
+          ? { entityType: target.entityType, entityId: target.entityId, operation: 'upsert' }
+          : undefined,
+        { entityType: 'trash', entityId: trashId, entityLabel: target?.label || 'Élément restauré', action: 'restauration', details: 'Restauré depuis la corbeille' }
       );
     },
     [mutateDb]
@@ -520,10 +690,22 @@ export function UniversityProvider({ children }: { children: React.ReactNode }) 
 
   const purgeTrashItem = useCallback(
     (trashId: string) => {
-      mutateDb((prev) => ({
-        ...prev,
-        trash: prev.trash.filter((t) => t.id !== trashId),
-      }));
+      const target = latestDbRef.current.trash.find((t) => t.id === trashId);
+      pendingPruneMediaRef.current = true;
+      mutateDb(
+        (prev) => {
+          const nextQueue =
+            target?.entityType === 'document'
+              ? enqueueSyncOperation(prev.syncQueue, 'document', target.entityId, 'delete', undefined)
+              : prev.syncQueue;
+          return {
+            ...prev,
+            trash: prev.trash.filter((t) => t.id !== trashId),
+            syncQueue: nextQueue,
+          };
+        },
+        { entityType: 'trash', entityId: trashId, operation: 'delete' }
+      );
     },
     [mutateDb]
   );
@@ -634,29 +816,32 @@ export function UniversityProvider({ children }: { children: React.ReactNode }) 
       changeKind: ActivityDateChange['kind'];
     }) => {
       const now = nowIso();
-      mutateDb((prev) => {
-        const target = prev.activities.find((a) => a.id === params.activityId);
-        if (!target) return prev;
-        const sub = prev.subjects.find((s) => s.id === target.subjectId);
-        const { updatedActivity, notification, auditEntry } = applyActivityScheduleUpdate({
-          activity: target,
-          newDate: params.newDate,
-          newTime: params.newTime,
-          reason: params.reason,
-          changeKind: params.changeKind,
-          subjectName: sub?.name ?? 'Matière',
-          now,
-        });
-        if (prev.settings.notificationsByCategory.echeance) {
-          triggerSystemNotification(notification.title, notification.message);
-        }
-        return {
-          ...prev,
-          activities: prev.activities.map((a) => (a.id === target.id ? updatedActivity : a)),
-          notifications: [notification, ...prev.notifications],
-          auditLog: [auditEntry, ...prev.auditLog],
-        };
-      });
+      mutateDb(
+        (prev) => {
+          const target = prev.activities.find((a) => a.id === params.activityId);
+          if (!target) return prev;
+          const sub = prev.subjects.find((s) => s.id === target.subjectId);
+          const { updatedActivity, notification, auditEntry } = applyActivityScheduleUpdate({
+            activity: target,
+            newDate: params.newDate,
+            newTime: params.newTime,
+            reason: params.reason,
+            changeKind: params.changeKind,
+            subjectName: sub?.name ?? 'Matière',
+            now,
+          });
+          if (prev.settings.notificationsByCategory.echeance) {
+            triggerSystemNotification(notification.title, notification.message);
+          }
+          return {
+            ...prev,
+            activities: prev.activities.map((a) => (a.id === target.id ? updatedActivity : a)),
+            notifications: [notification, ...prev.notifications],
+            auditLog: [auditEntry, ...prev.auditLog],
+          };
+        },
+        { entityType: 'activity', entityId: params.activityId, operation: 'upsert' }
+      );
     },
     [mutateDb]
   );
@@ -827,65 +1012,77 @@ export function UniversityProvider({ children }: { children: React.ReactNode }) 
 
   const upsertAvailability = useCallback(
     (av: RevisionAvailability) => {
-      mutateDb((prev) => {
-        const exists = prev.availabilities.some((a) => a.id === av.id);
-        return {
-          ...prev,
-          availabilities: exists
-            ? prev.availabilities.map((a) => (a.id === av.id ? av : a))
-            : [...prev.availabilities, av],
-        };
-      });
+      mutateDb(
+        (prev) => {
+          const exists = prev.availabilities.some((a) => a.id === av.id);
+          return {
+            ...prev,
+            availabilities: exists
+              ? prev.availabilities.map((a) => (a.id === av.id ? av : a))
+              : [...prev.availabilities, av],
+          };
+        },
+        { entityType: 'availability', entityId: av.id, operation: 'upsert', payload: av }
+      );
     },
     [mutateDb]
   );
 
   const deleteAvailability = useCallback(
     (id: string) => {
-      mutateDb((prev) => ({
-        ...prev,
-        availabilities: prev.availabilities.filter((a) => a.id !== id),
-      }));
+      mutateDb(
+        (prev) => ({
+          ...prev,
+          availabilities: prev.availabilities.filter((a) => a.id !== id),
+        }),
+        { entityType: 'availability', entityId: id, operation: 'delete' }
+      );
     },
     [mutateDb]
   );
 
   const regenerateRevisionPlan = useCallback(() => {
     const today = new Date().toISOString().slice(0, 10);
-    mutateDb((prev) => {
-      const activeSubjects = prev.subjects.filter((s) => s.yearId === activeYearId);
-      const nextPlan = generateSmartRevisionPlan({
-        subjects: activeSubjects.length > 0 ? activeSubjects : prev.subjects,
-        chapters: prev.chapters,
-        activities: prev.activities,
-        sessions: prev.sessions,
-        availabilities: prev.availabilities,
-        existingPlan: prev.revisionPlan,
-        startDateIso: today,
-        horizonDays: 7,
-      });
-      return { ...prev, revisionPlan: nextPlan };
-    });
+    mutateDb(
+      (prev) => {
+        const activeSubjects = prev.subjects.filter((s) => s.yearId === activeYearId);
+        const nextPlan = generateSmartRevisionPlan({
+          subjects: activeSubjects.length > 0 ? activeSubjects : prev.subjects,
+          chapters: prev.chapters,
+          activities: prev.activities,
+          sessions: prev.sessions,
+          availabilities: prev.availabilities,
+          existingPlan: prev.revisionPlan,
+          startDateIso: today,
+          horizonDays: 7,
+        });
+        return { ...prev, revisionPlan: nextPlan };
+      },
+      { entityType: 'revisionPlan', entityId: activeYearId || 'global', operation: 'upsert' }
+    );
   }, [activeYearId, mutateDb]);
 
   const toggleRevisionSessionCompleted = useCallback(
     (sessionId: string) => {
       const now = nowIso();
-      mutateDb((prev) => {
-        const target = prev.revisionPlan.find((r) => r.id === sessionId);
-        if (!target) return prev;
-        const completed = !target.completed;
-        const updatedPlan = prev.revisionPlan.map((r) =>
-          r.id === sessionId ? { ...r, completed, completedAt: completed ? now : undefined } : r
-        );
-        const updatedChapters =
-          completed && target.chapterId
-            ? prev.chapters.map((c) =>
-                c.id === target.chapterId ? { ...c, lastStudiedAt: now.slice(0, 10), updatedAt: now } : c
-              )
-            : prev.chapters;
-        return { ...prev, revisionPlan: updatedPlan, chapters: updatedChapters };
-      });
+      mutateDb(
+        (prev) => {
+          const target = prev.revisionPlan.find((r) => r.id === sessionId);
+          if (!target) return prev;
+          const completed = !target.completed;
+          const updatedPlan = prev.revisionPlan.map((r) =>
+            r.id === sessionId ? { ...r, completed, completedAt: completed ? now : undefined } : r
+          );
+          const updatedChapters =
+            completed && target.chapterId
+              ? prev.chapters.map((c) =>
+                  c.id === target.chapterId ? { ...c, lastStudiedAt: now.slice(0, 10), updatedAt: now } : c
+                )
+              : prev.chapters;
+          return { ...prev, revisionPlan: updatedPlan, chapters: updatedChapters };
+        },
+        { entityType: 'revisionSession', entityId: sessionId, operation: 'upsert' }
+      );
     },
     [mutateDb]
   );
@@ -899,7 +1096,10 @@ export function UniversityProvider({ children }: { children: React.ReactNode }) 
         subjectId,
         createdAt: nowIso(),
       };
-      mutateDb((prev) => ({ ...prev, folders: [...prev.folders, folder] }));
+      mutateDb(
+        (prev) => ({ ...prev, folders: [...prev.folders, folder] }),
+        { entityType: 'folder', entityId: folder.id, operation: 'upsert', payload: folder }
+      );
     },
     [mutateDb]
   );
@@ -960,20 +1160,23 @@ export function UniversityProvider({ children }: { children: React.ReactNode }) 
   const recordQuestionReview = useCallback(
     (questionId: string, correct: boolean) => {
       const now = nowIso();
-      mutateDb((prev) => ({
-        ...prev,
-        questions: prev.questions.map((q) =>
-          q.id === questionId
-            ? {
-                ...q,
-                timesReviewed: q.timesReviewed + 1,
-                correctCount: q.correctCount + (correct ? 1 : 0),
-                lastReviewedAt: now.slice(0, 10),
-                updatedAt: now,
-              }
-            : q
-        ),
-      }));
+      mutateDb(
+        (prev) => ({
+          ...prev,
+          questions: prev.questions.map((q) =>
+            q.id === questionId
+              ? {
+                  ...q,
+                  timesReviewed: q.timesReviewed + 1,
+                  correctCount: q.correctCount + (correct ? 1 : 0),
+                  lastReviewedAt: now.slice(0, 10),
+                  updatedAt: now,
+                }
+              : q
+          ),
+        }),
+        { entityType: 'question', entityId: questionId, operation: 'upsert' }
+      );
     },
     [mutateDb]
   );
@@ -991,34 +1194,43 @@ export function UniversityProvider({ children }: { children: React.ReactNode }) 
 
   const toggleFavorite = useCallback(
     (entityType: FavoriteItem['entityType'], entityId: string, label: string) => {
-      mutateDb((prev) => {
-        const exists = prev.favorites.some((f) => f.entityType === entityType && f.entityId === entityId);
-        return {
-          ...prev,
-          favorites: exists
-            ? prev.favorites.filter((f) => !(f.entityType === entityType && f.entityId === entityId))
-            : [{ id: generateUid('fav'), entityType, entityId, label, addedAt: nowIso() }, ...prev.favorites],
-        };
-      });
+      mutateDb(
+        (prev) => {
+          const exists = prev.favorites.some((f) => f.entityType === entityType && f.entityId === entityId);
+          return {
+            ...prev,
+            favorites: exists
+              ? prev.favorites.filter((f) => !(f.entityType === entityType && f.entityId === entityId))
+              : [{ id: generateUid('fav'), entityType, entityId, label, addedAt: nowIso() }, ...prev.favorites],
+          };
+        },
+        { entityType: 'favorite', entityId: `${entityType}:${entityId}`, operation: 'upsert' }
+      );
     },
     [mutateDb]
   );
 
   const markNotificationRead = useCallback(
     (id: string) => {
-      mutateDb((prev) => ({
-        ...prev,
-        notifications: prev.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)),
-      }));
+      mutateDb(
+        (prev) => ({
+          ...prev,
+          notifications: prev.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)),
+        }),
+        { entityType: 'notification', entityId: id, operation: 'upsert' }
+      );
     },
     [mutateDb]
   );
 
   const markAllNotificationsRead = useCallback(() => {
-    mutateDb((prev) => ({
-      ...prev,
-      notifications: prev.notifications.map((n) => ({ ...n, read: true })),
-    }));
+    mutateDb(
+      (prev) => ({
+        ...prev,
+        notifications: prev.notifications.map((n) => ({ ...n, read: true })),
+      }),
+      { entityType: 'notification', entityId: 'all', operation: 'upsert' }
+    );
   }, [mutateDb]);
 
   const addNotification = useCallback(
@@ -1029,10 +1241,13 @@ export function UniversityProvider({ children }: { children: React.ReactNode }) 
         createdAt: nowIso(),
         read: false,
       };
-      mutateDb((prev) => ({
-        ...prev,
-        notifications: [item, ...prev.notifications],
-      }));
+      mutateDb(
+        (prev) => ({
+          ...prev,
+          notifications: [item, ...prev.notifications],
+        }),
+        { entityType: 'notification', entityId: item.id, operation: 'upsert', payload: item }
+      );
     },
     [mutateDb]
   );
@@ -1040,24 +1255,27 @@ export function UniversityProvider({ children }: { children: React.ReactNode }) 
   const updateSettings = useCallback(
     (updater: (prev: AppSettings) => AppSettings) => {
       const now = nowIso();
-      mutateDb((prev) => {
-        const nextSettings = updater(prev.settings);
-        const nextRetakes = syncRetakesFromAcademicState(
-          prev.years,
-          prev.semesters,
-          prev.ues,
-          prev.subjects,
-          prev.grades,
-          prev.retakes,
-          nextSettings.academicRules,
-          now
-        );
-        return {
-          ...prev,
-          settings: nextSettings,
-          retakes: nextRetakes,
-        };
-      });
+      mutateDb(
+        (prev) => {
+          const nextSettings = updater(prev.settings);
+          const nextRetakes = syncRetakesFromAcademicState(
+            prev.years,
+            prev.semesters,
+            prev.ues,
+            prev.subjects,
+            prev.grades,
+            prev.retakes,
+            nextSettings.academicRules,
+            now
+          );
+          return {
+            ...prev,
+            settings: nextSettings,
+            retakes: nextRetakes,
+          };
+        },
+        { entityType: 'settings', entityId: 'app_settings', operation: 'upsert' }
+      );
     },
     [mutateDb]
   );
@@ -1105,82 +1323,487 @@ export function UniversityProvider({ children }: { children: React.ReactNode }) 
     }
   }, [db.settings.security.pinEnabled]);
 
-  const replaceFullDatabase = useCallback((nextDb: UniversityDatabase, reason: string) => {
-    const now = nowIso();
-    setDb({
-      ...nextDb,
-      updatedAt: now,
-      auditLog: [
-        {
-          id: generateUid('aud'),
-          entityType: 'database',
-          entityId: 'root',
-          entityLabel: 'Base universitaire complète',
-          action: 'restauration',
-          details: reason,
-          timestamp: now,
-        },
-        ...(nextDb.auditLog || []),
-      ],
-    });
-    const yr = nextDb.years.find((y) => y.isActive) || nextDb.years[0];
-    setActiveYearId(yr?.id || '');
-    notifyFeedback('success', reason);
-  }, [notifyFeedback]);
+  const replaceFullDatabase = useCallback(
+    async (nextDb: UniversityDatabase, reason: string): Promise<{ ok: boolean; error?: string }> => {
+      const now = nowIso();
+      const candidateDb: UniversityDatabase = {
+        ...nextDb,
+        updatedAt: now,
+        syncQueue: enqueueSyncOperation(
+          nextDb.syncQueue || [],
+          'database',
+          'restore',
+          'upsert',
+          { reason, restoredAt: now }
+        ),
+        auditLog: [
+          {
+            id: generateUid('aud'),
+            entityType: 'database',
+            entityId: 'root',
+            entityLabel: 'Base universitaire complète',
+            action: 'restauration',
+            details: reason,
+            timestamp: now,
+          },
+          ...(nextDb.auditLog || []),
+        ],
+      };
 
-  const resetToEmptyDatabase = useCallback(() => {
+      // Save rollback snapshot of current data before replacing (if readable)
+      if (!storageBlockedRef.current) {
+        await saveRollbackSnapshot(latestDbRef.current);
+      }
+
+      // Write candidate database & all its binary media blobs FIRST before committing UI state
+      const saveRes = await saveDatabaseToStorage(candidateDb, { pruneOrphanMedia: true });
+      if (!saveRes.ok) {
+        setStorageError(saveRes.error || 'Échec de restauration IndexedDB.');
+        notifyFeedback(
+          'error',
+          `Restauration annulée : ${saveRes.error || 'écriture IndexedDB impossible'}. Vos données précédentes sont intactes.`
+        );
+        return { ok: false, error: saveRes.error };
+      }
+
+      storageBlockedRef.current = false;
+      skipNextAutoSaveRef.current = true;
+      setStorageError(null);
+      setStorageBackend(saveRes.backend === 'indexeddb' ? 'IndexedDB v2' : 'LocalStorage (secours)');
+      setStorageLastSavedAt(saveRes.savedAt || null);
+      setDb(candidateDb);
+      setViewerDocumentId((prevId) =>
+        prevId && candidateDb.documents.some((d) => d.id === prevId) ? prevId : null
+      );
+      setIsLocked(Boolean(candidateDb.settings.security.pinEnabled));
+      const yr = candidateDb.years.find((y) => y.isActive) || candidateDb.years[0];
+      setActiveYearId(yr?.id || '');
+      notifyFeedback('success', reason);
+      return { ok: true };
+    },
+    [notifyFeedback]
+  );
+
+  const resetToEmptyDatabase = useCallback(async () => {
     const empty = createEmptyDatabase();
-    replaceFullDatabase(empty, 'Base universitaire réinitialisée à zéro (aucune donnée préremplie).');
+    return replaceFullDatabase(
+      empty,
+      'Base universitaire réinitialisée à zéro (aucune donnée préremplie).'
+    );
   }, [replaceFullDatabase]);
 
-  const triggerSyncNow = useCallback(
-    async (bearerToken?: string): Promise<SyncExecutionResult> => {
-      const res = await runCloudflareSync({ db, bearerToken });
+  const refreshCloudStatus = useCallback(async () => {
+    const token = sessionSyncTokenRef.current;
+    const current = latestDbRef.current;
+    if (!token || !current.settings.sync.workerUrl.trim()) {
+      setCloudState((prev) => ({ ...prev, statusSummary: null }));
+      return;
+    }
+    const res = await fetchCloudStatus({
+      workerUrl: current.settings.sync.workerUrl,
+      namespace: current.settings.sync.namespace.trim() || 'default',
+      bearerToken: token,
+      deviceId: current.settings.sync.deviceId,
+    });
+    if (res.ok) {
+      setCloudState((prev) => ({
+        ...prev,
+        statusSummary: res,
+        statusCheckedAt: nowIso(),
+        lastError: null,
+      }));
+    } else if ('status' in res && res.status === 401) {
+      sessionSyncTokenRef.current = undefined;
+      setCloudState((prev) => ({
+        ...prev,
+        isAuthenticated: false,
+        user: null,
+        expiresAt: null,
+        statusSummary: null,
+        lastError: 'Session expirée. Veuillez vous reconnecter.',
+      }));
+    } else {
+      setCloudState((prev) => ({ ...prev, lastError: res.error ?? null }));
+    }
+  }, []);
+
+  const triggerSyncNow = useCallback(async (): Promise<SyncExecutionResult> => {
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    batchSchedulerRef.current?.cancel();
+    setCloudState((prev) => ({ ...prev, autoSyncScheduled: false }));
+
+    if (isSyncingRef.current) {
+      return {
+        status: 'error',
+        message: 'Une synchronisation est déjà en cours.',
+        updatedQueue: latestDbRef.current.syncQueue,
+        sentOperationIds: [],
+        historyEntry: {
+          id: generateUid('sh'),
+          timestamp: nowIso(),
+          direction: 'push',
+          status: 'echec',
+          itemsProcessed: 0,
+          message: 'Synchronisation concurrente ignorée',
+        },
+      };
+    }
+
+    isSyncingRef.current = true;
+    setCloudState((prev) => ({ ...prev, isSyncing: true }));
+    try {
+      const snapshotDb = latestDbRef.current;
+      const caps = capabilitiesRef.current;
+      const res = await runCloudflareSync({
+        db: snapshotDb,
+        bearerToken: sessionSyncTokenRef.current,
+        deviceLabel: caps?.isNativeCapacitor ? 'Android APK' : 'Navigateur Web',
+        platform: caps?.platform || 'web',
+      });
+      const sentIds = new Set(res.sentOperationIds);
+
+      if (res.requiresReauth) {
+        sessionSyncTokenRef.current = undefined;
+        setCloudState((prev) => ({
+          ...prev,
+          isAuthenticated: false,
+          user: null,
+          expiresAt: null,
+          statusSummary: null,
+          lastError: res.message,
+        }));
+      } else if (res.status === 'synced') {
+        retryAttemptsRef.current = 0;
+        setCloudState((prev) => ({ ...prev, lastError: null }));
+      } else if (res.status === 'error' || res.status === 'conflict') {
+        setCloudState((prev) => ({ ...prev, lastError: res.message }));
+      }
+
       setDb((prev) => {
+        const nextFileHashes = res.syncedFileHashes ?? prev.settings.sync.syncedFileHashes ?? {};
+        const nextSyncedFilesCount =
+          res.syncedFilesCount ?? prev.settings.sync.syncedFilesCount ?? Object.keys(nextFileHashes).length;
+        const applyDocHashes = (docs: DocumentItem[]): DocumentItem[] =>
+          docs.map((d) => {
+            const hash = nextFileHashes[d.id];
+            if (!hash) return d;
+            return {
+              ...d,
+              pendingCloudUpload: false,
+              cloudSha256: hash,
+              cloudSyncedAt: d.cloudSyncedAt || res.syncedAt,
+            };
+          });
+
+        const nextSyncSettings = {
+          ...prev.settings.sync,
+          lastSyncedAt: res.syncedAt || prev.settings.sync.lastSyncedAt,
+          lastSyncedVersion: res.syncedVersion ?? prev.settings.sync.lastSyncedVersion,
+          lastSyncedSnapshotChecksum:
+            res.syncedSnapshotChecksum ?? prev.settings.sync.lastSyncedSnapshotChecksum,
+          syncedFileHashes: nextFileHashes,
+          syncedFilesCount: nextSyncedFilesCount,
+          lastSyncError:
+            res.status === 'error' || res.status === 'conflict' || res.status === 'unauthenticated'
+              ? res.message
+              : undefined,
+        };
+
         if (res.pulledDatabase) {
           return {
             ...res.pulledDatabase,
-            syncQueue: res.updatedQueue,
-            syncHistory: [res.historyEntry, ...prev.syncHistory].slice(0, 50),
+            documents: applyDocHashes(res.pulledDatabase.documents || []),
+            syncQueue: mergeQueueAfterSync(prev.syncQueue, sentIds, res),
+            syncHistory: [res.historyEntry, ...prev.syncHistory].slice(0, 60),
             settings: {
               ...res.pulledDatabase.settings,
               sync: {
-                ...prev.settings.sync,
-                lastSyncedAt: res.syncedAt || prev.settings.sync.lastSyncedAt,
+                ...nextSyncSettings,
+                workerUrl: prev.settings.sync.workerUrl || res.pulledDatabase.settings?.sync?.workerUrl || '',
+                namespace: prev.settings.sync.namespace || res.pulledDatabase.settings?.sync?.namespace || 'default',
+                deviceId: prev.settings.sync.deviceId,
+                conflictStrategy: prev.settings.sync.conflictStrategy,
+                autoSyncEnabled: prev.settings.sync.autoSyncEnabled,
+                autoSyncOnReconnect: prev.settings.sync.autoSyncOnReconnect,
+                cloudUserEmail: prev.settings.sync.cloudUserEmail,
               },
             },
           };
         }
+
         return {
           ...prev,
-          syncQueue: res.updatedQueue,
-          syncHistory: [res.historyEntry, ...prev.syncHistory].slice(0, 50),
+          documents: res.status === 'synced' ? applyDocHashes(prev.documents) : prev.documents,
+          syncQueue: mergeQueueAfterSync(prev.syncQueue, sentIds, res),
+          syncHistory: [res.historyEntry, ...prev.syncHistory].slice(0, 60),
           settings: {
             ...prev.settings,
-            sync: {
-              ...prev.settings.sync,
-              lastSyncedAt: res.syncedAt || prev.settings.sync.lastSyncedAt,
-            },
+            sync: nextSyncSettings,
           },
         };
       });
+
       if (res.status === 'synced') {
-        lkBus.emit('sync:completed', { syncedAt: res.syncedAt || nowIso(), count: res.historyEntry.itemsProcessed });
+        lkBus.emit('sync:completed', {
+          syncedAt: res.syncedAt || nowIso(),
+          count: res.historyEntry.itemsProcessed,
+        });
+        void refreshCloudStatus();
+      } else if (
+        res.status === 'error' &&
+        retryAttemptsRef.current < 3 &&
+        latestDbRef.current.settings.sync.autoSyncEnabled !== false &&
+        sessionSyncTokenRef.current
+      ) {
+        // Reprise progressive (backoff exponentiel : 5s -> 15s -> 45s)
+        const delays = [5_000, 15_000, 45_000];
+        const delay = delays[retryAttemptsRef.current] ?? 45_000;
+        retryAttemptsRef.current += 1;
+        retryTimerRef.current = setTimeout(() => {
+          retryTimerRef.current = null;
+          if (
+            typeof navigator !== 'undefined' &&
+            navigator.onLine !== false &&
+            sessionSyncTokenRef.current &&
+            !isSyncingRef.current &&
+            !latestDbRef.current.syncQueue.some((q) => q.status === 'conflict')
+          ) {
+            void triggerSyncNow();
+          }
+        }, delay);
       }
+
       return res;
+    } finally {
+      isSyncingRef.current = false;
+      setCloudState((prev) => ({ ...prev, isSyncing: false }));
+    }
+  }, [refreshCloudStatus]);
+
+  const loginCloud = useCallback(
+    async (email: string, password: string): Promise<{ ok: boolean; error?: string }> => {
+      const current = latestDbRef.current;
+      const workerUrl = current.settings.sync.workerUrl.trim();
+      if (!workerUrl) {
+        return { ok: false, error: 'Renseignez d’abord l’URL de votre Cloudflare Worker.' };
+      }
+      const caps = capabilitiesRef.current;
+      const res = await loginCloudAccount({
+        workerUrl,
+        email,
+        password,
+        deviceId: current.settings.sync.deviceId,
+        deviceLabel: caps?.isNativeCapacitor ? 'Android APK' : 'Navigateur Web',
+        platform: caps?.platform || 'web',
+      });
+      if (!res.ok || !res.token || !res.user) {
+        setCloudState((prev) => ({ ...prev, lastError: res.error || 'Connexion refusée.' }));
+        return { ok: false, error: res.error || 'Connexion refusée.' };
+      }
+      sessionSyncTokenRef.current = res.token;
+      retryAttemptsRef.current = 0;
+      setCloudState({
+        isAuthenticated: true,
+        user: res.user,
+        expiresAt: res.expiresAt || null,
+        isSyncing: false,
+        autoSyncScheduled: false,
+        statusSummary: null,
+        lastError: null,
+        statusCheckedAt: null,
+      });
+      updateSettings((s) => ({
+        ...s,
+        sync: { ...s.sync, cloudUserEmail: res.user!.email, lastSyncError: undefined },
+      }));
+      void refreshCloudStatus();
+      if (current.settings.sync.autoSyncEnabled !== false) {
+        void triggerSyncNow();
+      }
+      return { ok: true };
     },
-    [db]
+    [refreshCloudStatus, triggerSyncNow, updateSettings]
   );
 
-  const resolveAllSyncConflicts = useCallback((choice: 'keep_local' | 'discard_queue') => {
-    mutateDb((prev) => ({
-      ...prev,
-      syncQueue:
-        choice === 'discard_queue'
-          ? []
-          : prev.syncQueue.map((q) => ({ ...q, status: 'pending' })),
-    }));
-  }, [mutateDb]);
+  const registerCloud = useCallback(
+    async (email: string, password: string, displayName?: string): Promise<{ ok: boolean; error?: string }> => {
+      const current = latestDbRef.current;
+      const workerUrl = current.settings.sync.workerUrl.trim();
+      if (!workerUrl) {
+        return { ok: false, error: 'Renseignez d’abord l’URL de votre Cloudflare Worker.' };
+      }
+      const caps = capabilitiesRef.current;
+      const res = await registerCloudAccount({
+        workerUrl,
+        email,
+        password,
+        displayName,
+        deviceId: current.settings.sync.deviceId,
+        deviceLabel: caps?.isNativeCapacitor ? 'Android APK' : 'Navigateur Web',
+        platform: caps?.platform || 'web',
+      });
+      if (!res.ok || !res.token || !res.user) {
+        setCloudState((prev) => ({ ...prev, lastError: res.error || 'Inscription refusée.' }));
+        return { ok: false, error: res.error || 'Inscription refusée.' };
+      }
+      sessionSyncTokenRef.current = res.token;
+      retryAttemptsRef.current = 0;
+      setCloudState({
+        isAuthenticated: true,
+        user: res.user,
+        expiresAt: res.expiresAt || null,
+        isSyncing: false,
+        autoSyncScheduled: false,
+        statusSummary: null,
+        lastError: null,
+        statusCheckedAt: null,
+      });
+      updateSettings((s) => ({
+        ...s,
+        sync: { ...s.sync, cloudUserEmail: res.user!.email, lastSyncError: undefined },
+      }));
+      void refreshCloudStatus();
+      if (current.settings.sync.autoSyncEnabled !== false) {
+        void triggerSyncNow();
+      }
+      return { ok: true };
+    },
+    [refreshCloudStatus, triggerSyncNow, updateSettings]
+  );
+
+  const logoutCloud = useCallback(async () => {
+    const token = sessionSyncTokenRef.current;
+    const current = latestDbRef.current;
+    batchSchedulerRef.current?.cancel();
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    sessionSyncTokenRef.current = undefined;
+    if (token && current.settings.sync.workerUrl.trim()) {
+      await logoutCloudAccount({
+        workerUrl: current.settings.sync.workerUrl,
+        bearerToken: token,
+        deviceId: current.settings.sync.deviceId,
+      });
+    }
+    setCloudState({
+      isAuthenticated: false,
+      user: null,
+      expiresAt: null,
+      isSyncing: false,
+      autoSyncScheduled: false,
+      statusSummary: null,
+      lastError: null,
+      statusCheckedAt: null,
+    });
+  }, []);
+
+  // Smart debounced batch auto-sync (4 s debounce, 15 s max-wait) on local mutations
+  useEffect(() => {
+    const scheduler = createDebouncedBatchScheduler(
+      () => {
+        const current = latestDbRef.current;
+        if (
+          current.settings.sync.autoSyncEnabled !== false &&
+          current.settings.sync.workerUrl.trim() &&
+          sessionSyncTokenRef.current &&
+          typeof navigator !== 'undefined' &&
+          navigator.onLine !== false &&
+          !isSyncingRef.current &&
+          !current.syncQueue.some((q) => q.status === 'conflict') &&
+          current.syncQueue.some((q) => q.status === 'pending')
+        ) {
+          void triggerSyncNow();
+        } else {
+          setCloudState((prev) => ({ ...prev, autoSyncScheduled: false }));
+        }
+      },
+      4_000,
+      15_000
+    );
+    batchSchedulerRef.current = scheduler;
+    return () => {
+      scheduler.cancel();
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+    };
+  }, [triggerSyncNow]);
+
+  const pendingSyncCount = useMemo(
+    () => db.syncQueue.filter((q) => q.status === 'pending').length,
+    [db.syncQueue]
+  );
+  const hasSyncConflict = useMemo(
+    () => db.syncQueue.some((q) => q.status === 'conflict'),
+    [db.syncQueue]
+  );
+
+  useEffect(() => {
+    if (!loaded || !cloudState.isAuthenticated || !isOnline || hasSyncConflict) return;
+    if (db.settings.sync.autoSyncEnabled === false) return;
+    if (!db.settings.sync.workerUrl.trim()) return;
+    if (pendingSyncCount === 0) return;
+    setCloudState((prev) => ({ ...prev, autoSyncScheduled: true }));
+    batchSchedulerRef.current?.schedule();
+  }, [
+    loaded,
+    cloudState.isAuthenticated,
+    isOnline,
+    hasSyncConflict,
+    pendingSyncCount,
+    db.settings.sync.autoSyncEnabled,
+    db.settings.sync.workerUrl,
+  ]);
+
+  // Auto-sync on reconnect and when returning to the app
+  useEffect(() => {
+    const tryAutoResume = () => {
+      const current = latestDbRef.current;
+      if (
+        current.settings.sync.autoSyncOnReconnect &&
+        current.settings.sync.autoSyncEnabled !== false &&
+        current.settings.sync.workerUrl.trim() &&
+        sessionSyncTokenRef.current &&
+        typeof navigator !== 'undefined' &&
+        navigator.onLine !== false &&
+        !isSyncingRef.current &&
+        !current.syncQueue.some((q) => q.status === 'conflict')
+      ) {
+        retryAttemptsRef.current = 0;
+        void triggerSyncNow();
+      }
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        tryAutoResume();
+      }
+    };
+    window.addEventListener('online', tryAutoResume);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('online', tryAutoResume);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [triggerSyncNow]);
+
+  const resolveAllSyncConflicts = useCallback(
+    (choice: 'keep_local' | 'discard_queue') => {
+      mutateDb((prev) => ({
+        ...prev,
+        syncQueue:
+          choice === 'discard_queue'
+            ? []
+            : prev.syncQueue.map((q) => ({ ...q, status: 'pending' })),
+      }));
+    },
+    [mutateDb]
+  );
 
   const openDocumentInViewer = useCallback((docId: string) => {
     setViewerDocumentId(docId);
@@ -1192,6 +1815,10 @@ export function UniversityProvider({ children }: { children: React.ReactNode }) 
       db,
       loaded,
       storageBackend,
+      storageError,
+      storagePersisted,
+      storageLastSavedAt,
+      requestStoragePersistenceNow,
       activeModule,
       setActiveModule,
       activeYearId,
@@ -1250,11 +1877,20 @@ export function UniversityProvider({ children }: { children: React.ReactNode }) 
       resetToEmptyDatabase,
       triggerSyncNow,
       resolveAllSyncConflicts,
+      cloudState,
+      loginCloud,
+      registerCloud,
+      logoutCloud,
+      refreshCloudStatus,
     }),
     [
       db,
       loaded,
       storageBackend,
+      storageError,
+      storagePersisted,
+      storageLastSavedAt,
+      requestStoragePersistenceNow,
       activeModule,
       activeYearId,
       viewerDocumentId,
@@ -1311,6 +1947,11 @@ export function UniversityProvider({ children }: { children: React.ReactNode }) 
       resetToEmptyDatabase,
       triggerSyncNow,
       resolveAllSyncConflicts,
+      cloudState,
+      loginCloud,
+      registerCloud,
+      logoutCloud,
+      refreshCloudStatus,
     ]
   );
 

@@ -320,6 +320,8 @@ export interface DocumentItem {
   createdAt: string;
   updatedAt: string;
   pendingCloudUpload?: boolean;
+  cloudSha256?: string;
+  cloudSyncedAt?: string;
 }
 
 export interface ProjectMember {
@@ -474,6 +476,8 @@ export interface SyncHistoryItem {
   direction: 'push' | 'pull' | 'conflict';
   status: 'succes' | 'echec' | 'conflit' | 'hors_ligne';
   itemsProcessed: number;
+  filesTransferred?: number;
+  bytesTransferred?: number;
   message: string;
 }
 
@@ -501,10 +505,17 @@ export interface AppSettings {
   notificationsByCategory: Record<NotificationCategory, boolean>;
   sync: {
     autoSyncOnReconnect: boolean;
+    autoSyncEnabled?: boolean;
     workerUrl: string;
     namespace: string;
     conflictStrategy: 'ask' | 'prefer_local' | 'prefer_remote';
     lastSyncedAt?: string;
+    lastSyncedVersion?: number;
+    lastSyncedSnapshotChecksum?: string;
+    syncedFileHashes?: Record<string, string>;
+    syncedFilesCount?: number;
+    cloudUserEmail?: string;
+    lastSyncError?: string;
     deviceId: string;
   };
   ai: {

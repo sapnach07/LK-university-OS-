@@ -66,9 +66,12 @@ export function createEmptyDatabase(): UniversityDatabase {
       },
       sync: {
         autoSyncOnReconnect: true,
+        autoSyncEnabled: true,
         workerUrl: '',
         namespace: 'default',
         conflictStrategy: 'ask',
+        syncedFileHashes: {},
+        syncedFilesCount: 0,
         deviceId: generateUid('dev'),
       },
       ai: {

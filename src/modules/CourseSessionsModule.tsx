@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Mic, Paperclip, Plus, Square, Trash2, X } from 'lucide-react';
 import { CourseSession, MasteryLevel, SessionAttachmentRef } from '../core/types';
 import { generateUid } from '../lk-core';
@@ -53,7 +53,22 @@ export function CourseSessionsModule() {
 
   const [isRecording, setIsRecording] = useState(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+
+  useEffect(() => {
+    return () => {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // Ignore teardown stop error
+        }
+      }
+      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    };
+  }, []);
 
   const subjectChapters = db.chapters.filter((c) => c.subjectId === effectiveSubjectId);
 
@@ -65,11 +80,15 @@ export function CourseSessionsModule() {
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
-    if (!files) return;
+    if (!files || files.length === 0) return;
     Array.from(files).forEach((file) => {
       const reader = new FileReader();
       reader.onload = () => {
         const dataUrl = typeof reader.result === 'string' ? reader.result : undefined;
+        if (!dataUrl) {
+          notifyFeedback('error', `Impossible de lire ${file.name}.`);
+          return;
+        }
         const doc = addDocument({
           folderId: null,
           subjectId: effectiveSubjectId || undefined,
@@ -86,6 +105,7 @@ export function CourseSessionsModule() {
           : file.type.startsWith('audio/')
           ? 'audio'
           : 'file';
+        // Store only the documentId reference here to avoid duplicating binary payloads in IndexedDB and JSON backups.
         setAttachments((prev) => [
           ...prev,
           {
@@ -94,10 +114,13 @@ export function CourseSessionsModule() {
             name: file.name,
             mimeType: file.type || 'application/octet-stream',
             size: file.size,
-            dataUrl,
             kind,
           },
         ]);
+        notifyFeedback('success', `Pièce jointe « ${file.name} » ajoutée à la séance.`);
+      };
+      reader.onerror = () => {
+        notifyFeedback('error', `Échec de lecture du fichier ${file.name}.`);
       };
       reader.readAsDataURL(file);
     });
@@ -111,16 +134,27 @@ export function CourseSessionsModule() {
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
       const recorder = new MediaRecorder(stream);
       chunksRef.current = [];
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      recorder.onerror = () => {
+        notifyFeedback('error', 'Erreur pendant l’enregistrement audio.');
+        stream.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
+        setIsRecording(false);
       };
       recorder.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
         const reader = new FileReader();
         reader.onload = () => {
           const dataUrl = typeof reader.result === 'string' ? reader.result : undefined;
+          if (!dataUrl) {
+            notifyFeedback('error', 'Impossible de sauvegarder la note vocale.');
+            return;
+          }
           const fileName = `Note_vocale_${new Date().toISOString().slice(11, 19).replace(/:/g, '-')}.webm`;
           const doc = addDocument({
             folderId: null,
@@ -131,6 +165,7 @@ export function CourseSessionsModule() {
             dataUrl,
             tags: ['audio', 'seance'],
           });
+          // Store only documentId reference (binary blob lives once in media_blobs via db.documents).
           setAttachments((prev) => [
             ...prev,
             {
@@ -139,13 +174,17 @@ export function CourseSessionsModule() {
               name: fileName,
               mimeType: blob.type || 'audio/webm',
               size: blob.size,
-              dataUrl,
               kind: 'audio',
             },
           ]);
+          notifyFeedback('success', `Note vocale « ${fileName} » prête à être enregistrée avec la séance.`);
+        };
+        reader.onerror = () => {
+          notifyFeedback('error', 'Échec de conversion de la note vocale.');
         };
         reader.readAsDataURL(blob);
         stream.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
       };
       mediaRecorderRef.current = recorder;
       recorder.start();
@@ -530,24 +569,30 @@ export function CourseSessionsModule() {
 
                   {sess.attachments.length > 0 && (
                     <div className="pt-2.5 lk-hairline-t flex flex-wrap gap-3">
-                      {sess.attachments.map((att) => (
-                        <div key={att.id} className="text-xs">
-                          {att.kind === 'audio' && att.dataUrl ? (
-                            <audio controls src={att.dataUrl} className="h-8" />
-                          ) : att.documentId ? (
-                            <button
-                              type="button"
-                              onClick={() => openDocumentInViewer(att.documentId!)}
-                              className="font-medium hover:underline cursor-pointer"
-                              style={{ color: 'var(--lk-accent-text)' }}
-                            >
-                              Ouvrir {att.name}
-                            </button>
-                          ) : (
-                            <span>{att.name}</span>
-                          )}
-                        </div>
-                      ))}
+                      {sess.attachments.map((att) => {
+                        const linkedDoc = att.documentId
+                          ? db.documents.find((d) => d.id === att.documentId)
+                          : undefined;
+                        const resolvedAudioUrl = linkedDoc?.dataUrl || att.dataUrl;
+                        return (
+                          <div key={att.id} className="text-xs">
+                            {att.kind === 'audio' && resolvedAudioUrl ? (
+                              <audio controls src={resolvedAudioUrl} className="h-8" />
+                            ) : att.documentId && linkedDoc ? (
+                              <button
+                                type="button"
+                                onClick={() => openDocumentInViewer(att.documentId!)}
+                                className="font-medium hover:underline cursor-pointer"
+                                style={{ color: 'var(--lk-accent-text)' }}
+                              >
+                                Ouvrir {att.name}
+                              </button>
+                            ) : (
+                              <span className="text-slate-500">{att.name}</span>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

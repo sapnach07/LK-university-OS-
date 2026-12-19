@@ -34,6 +34,18 @@ export function computeChecksum(input: string): string {
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
+export async function computeSha256Hex(input: string): Promise<string> {
+  if (typeof globalThis !== 'undefined' && globalThis.crypto?.subtle) {
+    const encoded = new TextEncoder().encode(input);
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', encoded);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  // Fallback when SubtleCrypto is unavailable (e.g. insecure HTTP context)
+  return `${computeChecksum(input)}${computeChecksum(input.split('').reverse().join(''))}`;
+}
+
 type Listener<T> = (payload: T) => void;
 
 export class LKEventBus<Events extends Record<string, unknown>> {

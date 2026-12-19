@@ -62,8 +62,12 @@ export function DocumentsView() {
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
-    if (!files) return;
-    Array.from(files).forEach((file) => {
+    if (!files || files.length === 0) return;
+    const fileList = Array.from(files);
+    let completed = 0;
+    let failed = 0;
+
+    fileList.forEach((file) => {
       const isText =
         file.type.startsWith('text/') ||
         file.name.endsWith('.md') ||
@@ -82,21 +86,47 @@ export function DocumentsView() {
             tags: ['importe'],
           });
         } else {
-          addDocument({
-            folderId: selectedFolderId,
-            subjectId: noteSubjectId || undefined,
-            name: file.name,
-            mimeType: file.type || 'application/octet-stream',
-            size: file.size,
-            dataUrl: typeof reader.result === 'string' ? reader.result : undefined,
-            tags: ['importe'],
-          });
+          const dataUrl = typeof reader.result === 'string' ? reader.result : undefined;
+          if (!dataUrl) {
+            failed += 1;
+          } else {
+            addDocument({
+              folderId: selectedFolderId,
+              subjectId: noteSubjectId || undefined,
+              name: file.name,
+              mimeType: file.type || 'application/octet-stream',
+              size: file.size,
+              dataUrl,
+              tags: ['importe'],
+            });
+          }
+        }
+        completed += 1;
+        if (completed === fileList.length) {
+          const okCount = completed - failed;
+          if (failed > 0) {
+            notifyFeedback(
+              'error',
+              `${okCount} fichier(s) importé(s), ${failed} échec(s) de lecture.`
+            );
+          } else {
+            notifyFeedback(
+              'success',
+              `${okCount} fichier(s) enregistré(s) dans IndexedDB (stockage binaire).`
+            );
+          }
+        }
+      };
+      reader.onerror = () => {
+        failed += 1;
+        completed += 1;
+        if (completed === fileList.length) {
+          notifyFeedback('error', `Échec de lecture du fichier ${file.name}.`);
         }
       };
       if (isText) reader.readAsText(file);
       else reader.readAsDataURL(file);
     });
-    notifyFeedback('success', 'Fichier(s) importé(s) dans votre bibliothèque locale.');
     e.target.value = '';
   };
 
@@ -423,14 +453,21 @@ export function ViewerView() {
                     <audio controls src={doc.dataUrl} className="w-full" />
                   </div>
                 ) : doc.mimeType === 'application/pdf' && doc.dataUrl ? (
-                  <iframe
-                    title={doc.name}
-                    src={doc.dataUrl}
-                    className="w-full h-[640px] rounded-2xl"
-                  />
+                  <div className="space-y-3">
+                    <iframe
+                      title={doc.name}
+                      src={doc.dataUrl}
+                      className="w-full h-[640px] rounded-2xl"
+                    />
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Sur certains appareils Android WebView, l’aperçu PDF intégré peut être indisponible : utilisez le bouton « Télécharger » pour l’ouvrir avec votre lecteur système.
+                    </p>
+                  </div>
                 ) : (
                   <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-                    Aperçu direct non pris en charge pour ce format ({doc.mimeType}). Utilisez « Télécharger ».
+                    {doc.textContent === undefined && !doc.dataUrl
+                      ? 'Contenu binaire absent pour ce document.'
+                      : `Aperçu direct non pris en charge pour ce format (${doc.mimeType}). Utilisez « Télécharger ».`}
                   </div>
                 )}
               </div>

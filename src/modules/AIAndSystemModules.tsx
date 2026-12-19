@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   Bot,
-  Cloud,
   Download,
   Lock,
   RefreshCw,
@@ -10,7 +9,12 @@ import {
   Smartphone,
   Upload,
 } from 'lucide-react';
-import { createBackupEnvelope, parseAndValidateBackup } from '../core/backup';
+import { CloudSyncPanel } from '../components/CloudSyncPanel';
+import {
+  createBackupEnvelopeAsync,
+  inspectBackupMedia,
+  parseAndValidateBackupAsync,
+} from '../core/backup';
 import { AppSettings, ModuleId, NotificationCategory } from '../core/types';
 import {
   AI_MODE_LABELS,
@@ -19,7 +23,10 @@ import {
   runLKAIRequest,
 } from '../services/ai/aiOrchestrator';
 import { downloadTextFile } from '../services/native/capacitorBridge';
-import { estimateStorageUsage } from '../services/storage/indexedDbAdapter';
+import {
+  estimateStorageUsage,
+  StorageEstimateInfo,
+} from '../services/storage/indexedDbAdapter';
 import { useUniversity } from '../state/UniversityContext';
 import {
   GlassGroup,
@@ -334,17 +341,19 @@ export function AIView() {
 }
 
 export function SettingsView() {
-  const { db, updateSettings, storageBackend, capabilities, notifyFeedback } = useUniversity();
-  const [storageInfo, setStorageInfo] = useState<{
-    usedBytes: number | null;
-    quotaBytes: number | null;
-    backendLabel: string;
-  } | null>(null);
+  const {
+    db,
+    updateSettings,
+    storagePersisted,
+    storageLastSavedAt,
+    notifyFeedback,
+  } = useUniversity();
+  const [storageInfo, setStorageInfo] = useState<StorageEstimateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
 
   useEffect(() => {
     estimateStorageUsage().then(setStorageInfo);
-  }, []);
+  }, [storageLastSavedAt, storagePersisted]);
 
   const rules = db.settings.academicRules;
 
@@ -603,8 +612,8 @@ export function SettingsView() {
         </div>
       </GlassGroup>
 
-      {/* Notifications & Storage */}
-      <GlassGroup title="Notifications & Stockage local">
+      {/* Notifications */}
+      <GlassGroup title="Notifications">
         <div className="px-5 sm:px-6 py-4 grid grid-cols-2 sm:grid-cols-3 gap-3">
           {(Object.keys(db.settings.notificationsByCategory) as NotificationCategory[]).map((cat) => (
             <label key={cat} className="flex items-center gap-2 text-sm cursor-pointer">
@@ -625,19 +634,10 @@ export function SettingsView() {
             </label>
           ))}
         </div>
-        <div className="px-5 sm:px-6 py-4 text-xs text-slate-600 dark:text-slate-400 flex flex-wrap gap-x-4 gap-y-1">
-          <span>Moteur : {storageBackend} ({storageInfo?.backendLabel || 'actif'})</span>
-          <span>
-            Plateforme : {capabilities?.platform || 'web'} (
-            {capabilities?.isNativeCapacitor ? 'Capacitor Android' : 'Web / PWA'})
-          </span>
-          {storageInfo?.usedBytes !== null && storageInfo?.usedBytes !== undefined && (
-            <span className="font-mono-nums">
-              Utilisé : {(storageInfo.usedBytes / (1024 * 1024)).toFixed(2)} Mo
-            </span>
-          )}
-        </div>
       </GlassGroup>
+
+      {/* Stockage et synchronisation (Cloudflare D1 / R2 / KV + IndexedDB v2) */}
+      <CloudSyncPanel storageInfo={storageInfo} showHistoryInline={true} />
 
       {/* Android APK Updates */}
       <GlassGroup title="APK Android & Mises à jour manuelles">
@@ -812,56 +812,90 @@ export function SecurityView() {
 export function BackupAndSyncView() {
   const {
     db,
-    isOnline,
-    updateSettings,
     replaceFullDatabase,
     resetToEmptyDatabase,
-    triggerSyncNow,
-    resolveAllSyncConflicts,
     notifyFeedback,
   } = useUniversity();
 
-  const [bearerToken, setBearerToken] = useState('');
-  const [syncing, setSyncing] = useState(false);
+  const [storageInfo, setStorageInfo] = useState<StorageEstimateInfo | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
 
-  const handleExport = () => {
-    const envelope = createBackupEnvelope(db, new Date().toISOString());
-    downloadTextFile(
-      `lk-university-os-backup-${new Date().toISOString().slice(0, 10)}.json`,
-      JSON.stringify(envelope, null, 2)
-    );
-    notifyFeedback('success', 'Sauvegarde JSON exportée avec somme de contrôle.');
+  useEffect(() => {
+    void estimateStorageUsage().then(setStorageInfo);
+  }, [db.documents.length, db.updatedAt]);
+
+  const mediaStats = inspectBackupMedia(db);
+
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      const envelope = await createBackupEnvelopeAsync(db, new Date().toISOString());
+      const hasBinaries = (envelope.mediaSummary?.embeddedBinaryCount ?? 0) > 0;
+      const json = hasBinaries ? JSON.stringify(envelope) : JSON.stringify(envelope, null, 2);
+      const sizeMb = (new Blob([json]).size / (1024 * 1024)).toFixed(2);
+      downloadTextFile(
+        `lk-university-os-backup-${new Date().toISOString().slice(0, 10)}.json`,
+        json
+      );
+      if (envelope.mediaSummary && envelope.mediaSummary.missingMediaIds.length > 0) {
+        notifyFeedback(
+          'error',
+          `Sauvegarde exportée (${sizeMb} Mo), mais ${envelope.mediaSummary.missingMediaIds.length} fichier(s) binaire(s) manquent.`
+        );
+      } else {
+        notifyFeedback(
+          'success',
+          `Sauvegarde JSON SHA-256 exportée (${sizeMb} Mo, ${envelope.mediaSummary?.embeddedBinaryCount ?? 0} fichier(s) binaire(s) inclus).`
+        );
+      }
+    } catch (err) {
+      notifyFeedback(
+        'error',
+        `Échec de l’export JSON : ${err instanceof Error ? err.message : 'Erreur mémoire ou sérialisation'}`
+      );
+    } finally {
+      setExporting(false);
+    }
   };
 
   const handleImport = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setRestoring(true);
     const reader = new FileReader();
-    reader.onload = () => {
-      const raw = typeof reader.result === 'string' ? reader.result : '';
-      const parsed = parseAndValidateBackup(raw);
-      if (!parsed.ok) {
-        notifyFeedback('error', parsed.error);
-        return;
+    reader.onload = async () => {
+      try {
+        const raw = typeof reader.result === 'string' ? reader.result : '';
+        const parsed = await parseAndValidateBackupAsync(raw);
+        if (!parsed.ok) {
+          notifyFeedback('error', parsed.error);
+          return;
+        }
+        const res = await replaceFullDatabase(
+          parsed.database,
+          `Sauvegarde restaurée (${file.name}, ${parsed.checksumAlgorithm.toUpperCase()})`
+        );
+        if (res.ok && parsed.warnings.length > 0) {
+          notifyFeedback('info', parsed.warnings[0]);
+        }
+      } catch (err) {
+        notifyFeedback(
+          'error',
+          `Erreur lors de la restauration : ${err instanceof Error ? err.message : 'Fichier invalide'}`
+        );
+      } finally {
+        setRestoring(false);
       }
-      replaceFullDatabase(parsed.database, `Sauvegarde restaurée (${file.name})`);
+    };
+    reader.onerror = () => {
+      setRestoring(false);
+      notifyFeedback('error', `Impossible de lire le fichier ${file.name}.`);
     };
     reader.readAsText(file);
     e.target.value = '';
   };
-
-  const handleSync = async () => {
-    setSyncing(true);
-    const res = await triggerSyncNow(bearerToken || undefined);
-    setSyncing(false);
-    notifyFeedback(
-      res.status === 'synced' ? 'success' : res.status === 'error' ? 'error' : 'info',
-      res.message
-    );
-  };
-
-  const conflictsCount = db.syncQueue.filter((q) => q.status === 'conflict').length;
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
@@ -875,16 +909,27 @@ export function BackupAndSyncView() {
         title="Sauvegarde locale"
         description="Toutes vos années, notes, séances, documents, flashcards et paramètres dans un fichier JSON vérifié."
       >
-        <div className="px-5 sm:px-6 py-5 flex flex-wrap items-center gap-3">
-          <PrimaryButton onClick={handleExport}>
-            <Download className="w-4 h-4" />
-            <span>Exporter (.json)</span>
-          </PrimaryButton>
-          <label className="lk-btn-secondary inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-2xl cursor-pointer">
-            <Upload className="w-4 h-4" />
-            <span>Restaurer une sauvegarde</span>
-            <input type="file" accept="application/json,.json" onChange={handleImport} className="hidden" />
-          </label>
+        <div className="px-5 sm:px-6 py-5 space-y-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <PrimaryButton onClick={() => void handleExport()} disabled={exporting || restoring}>
+              <Download className="w-4 h-4" />
+              <span>{exporting ? 'Exportation...' : 'Exporter (.json)'}</span>
+            </PrimaryButton>
+            <label className="lk-btn-secondary inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-2xl cursor-pointer">
+              <Upload className="w-4 h-4" />
+              <span>{restoring ? 'Restauration...' : 'Restaurer une sauvegarde'}</span>
+              <input
+                type="file"
+                accept="application/json,.json"
+                onChange={handleImport}
+                disabled={restoring}
+                className="hidden"
+              />
+            </label>
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400 font-mono-nums">
+            {mediaStats.documentCount} document(s) · {mediaStats.embeddedBinaryCount}/{mediaStats.binaryDocumentCount} média(s) binaire(s) prêt(s) · Empreinte SHA-256
+          </p>
         </div>
 
         <div className="px-5 sm:px-6 py-4">
@@ -899,7 +944,7 @@ export function BackupAndSyncView() {
               </span>
               <SecondaryButton
                 onClick={() => {
-                  resetToEmptyDatabase();
+                  void resetToEmptyDatabase();
                   setConfirmReset(false);
                 }}
                 className="text-xs text-rose-700 dark:text-rose-400"
@@ -914,99 +959,28 @@ export function BackupAndSyncView() {
         </div>
       </GlassGroup>
 
-      <GlassGroup
-        title="Synchronisation Cloudflare (D1 / R2 / KV)"
-        description={`${isOnline ? 'Réseau disponible' : 'Hors ligne'} · ${
-          db.settings.sync.workerUrl.trim()
-            ? 'Endpoint configuré'
-            : 'Mode local autonome'
-        }`}
-      >
-        <div className="px-5 sm:px-6 py-5 space-y-3">
-          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-            <Cloud className="w-4 h-4" />
-            <span>File hors ligne : {db.syncQueue.length} opération(s)</span>
-          </div>
-          <input
-            value={db.settings.sync.workerUrl}
-            onChange={(e) =>
-              updateSettings((p) => ({
-                ...p,
-                sync: { ...p.sync, workerUrl: e.target.value },
-              }))
-            }
-            placeholder="URL du Worker (ex. https://lk-university-os-sync.votre-compte.workers.dev)"
-            className={`w-full ${lkInputClass} text-xs`}
-          />
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input
-              value={db.settings.sync.namespace}
-              onChange={(e) =>
-                updateSettings((p) => ({
-                  ...p,
-                  sync: { ...p.sync, namespace: e.target.value },
-                }))
-              }
-              placeholder="Espace (namespace)"
-              className={`${lkInputClass} text-xs`}
-            />
-            <select
-              value={db.settings.sync.conflictStrategy}
-              onChange={(e) =>
-                updateSettings((p) => ({
-                  ...p,
-                  sync: {
-                    ...p.sync,
-                    conflictStrategy: e.target.value as 'ask' | 'prefer_local' | 'prefer_remote',
-                  },
-                }))
-              }
-              className={`${lkSelectClass} text-xs`}
-            >
-              <option value="ask">Demander en cas de conflit</option>
-              <option value="prefer_local">Priorité appareil local</option>
-              <option value="prefer_remote">Priorité cloud distant</option>
-            </select>
-          </div>
-          <input
-            type="password"
-            value={bearerToken}
-            onChange={(e) => setBearerToken(e.target.value)}
-            placeholder="Jeton Bearer SYNC_BEARER_TOKEN (session uniquement)"
-            className={`w-full ${lkInputClass} text-xs`}
-          />
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <PrimaryButton onClick={handleSync} disabled={syncing}>
-              <RefreshCw className="w-4 h-4" />
-              <span>{syncing ? 'Synchronisation...' : 'Synchroniser maintenant'}</span>
-            </PrimaryButton>
-            {conflictsCount > 0 && (
-              <>
-                <SecondaryButton onClick={() => resolveAllSyncConflicts('keep_local')}>
-                  Garder local
-                </SecondaryButton>
-                <SecondaryButton onClick={() => resolveAllSyncConflicts('discard_queue')}>
-                  Vider la file
-                </SecondaryButton>
-              </>
-            )}
-          </div>
-        </div>
-      </GlassGroup>
+      <CloudSyncPanel storageInfo={storageInfo} showHistoryInline={false} />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        <GlassGroup title={`File hors ligne (${db.syncQueue.length})`}>
+        <GlassGroup title={`File persistante (${db.syncQueue.length})`}>
           {db.syncQueue.length === 0 ? (
             <div className="px-5 py-4 text-sm text-slate-500 dark:text-slate-400">
               Aucune opération en attente d’envoi.
             </div>
           ) : (
             db.syncQueue.map((item) => (
-              <div key={item.id} className="px-5 py-2.5 flex items-center justify-between text-xs">
-                <span>
-                  {item.operation} · {item.entityType} ({item.entityId})
-                </span>
-                <span className="font-mono-nums text-slate-500">{item.status}</span>
+              <div key={item.id} className="px-5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <div className="truncate">
+                    {item.operation} · {item.entityType} ({item.entityId})
+                  </div>
+                  {item.lastError && (
+                    <div className="text-[11px] text-rose-600 dark:text-rose-400 truncate">
+                      {item.lastError} (essai {item.attempts})
+                    </div>
+                  )}
+                </div>
+                <span className="font-mono-nums text-slate-500 shrink-0">{item.status}</span>
               </div>
             ))
           )}

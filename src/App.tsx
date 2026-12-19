@@ -44,6 +44,7 @@ import {
   ProfessorsView,
   SubjectsView,
 } from './modules/SubjectsAndProfsModules';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { UniversityProvider, useUniversity } from './state/UniversityContext';
 
 function ActiveModuleRouter() {
@@ -161,10 +162,12 @@ function ActiveModuleRouter() {
 
 export default function App() {
   return (
-    <UniversityProvider>
-      <LayoutShell>
-        <ActiveModuleRouter />
-      </LayoutShell>
-    </UniversityProvider>
+    <ErrorBoundary>
+      <UniversityProvider>
+        <LayoutShell>
+          <ActiveModuleRouter />
+        </LayoutShell>
+      </UniversityProvider>
+    </ErrorBoundary>
   );
 }
